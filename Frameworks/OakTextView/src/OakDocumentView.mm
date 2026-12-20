@@ -27,6 +27,7 @@
 #import <Preferences/Keys.h>
 #import <Preferences/LanguageServersPreferences.h>
 
+static NSString* const kBreakpointsColumnIdentifier = @"breakpoints";
 static NSString* const kBookmarksColumnIdentifier = @"bookmarks";
 static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 
@@ -49,6 +50,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	BOOL _cursorLineHasActions;
 	NSUInteger _probeGeneration;
 	BOOL _redrawScheduled;
+	NSArray<NSNumber*>* _executionLines;
 }
 @property (nonatomic, readonly) OTVStatusBar* statusBar;
 @property (nonatomic) SymbolChooser* symbolChooser;
@@ -82,6 +84,8 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		gutterView.delegate    = self;
 		[gutterView insertColumnWithIdentifier:kBookmarksColumnIdentifier atPosition:0 dataSource:self delegate:self];
 		[gutterView insertColumnWithIdentifier:kFoldingsColumnIdentifier atPosition:2 dataSource:self delegate:self];
+		[gutterView insertColumnWithIdentifier:kBreakpointsColumnIdentifier atPosition:0 dataSource:self delegate:self];
+		[gutterView setVisibility:NO forColumnWithIdentifier:kBreakpointsColumnIdentifier];
 		if([NSUserDefaults.standardUserDefaults boolForKey:@"DocumentView Disable Line Numbers"])
 			[gutterView setVisibility:NO forColumnWithIdentifier:GVLineNumbersColumnIdentifier];
 		[gutterView setTranslatesAutoresizingMaskIntoConstraints:NO];
@@ -348,6 +352,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	[LSPManager.sharedManager documentDidOpen:aDocument];
 	[[CopilotManager sharedManager] documentDidOpen:aDocument];
 	[[CopilotManager sharedManager] documentDidFocus:aDocument];
+	[self updateDebuggerMarks];
 	[gutterView reloadData:self];
 	[self updateStyle];
 
@@ -428,6 +433,11 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 {
 	if([aMenuItem action] == @selector(toggleLineNumbers:))
 		[aMenuItem setTitle:[gutterView visibilityForColumnWithIdentifier:GVLineNumbersColumnIdentifier] ? @"Hide Line Numbers" : @"Show Line Numbers"];
+	else if([aMenuItem action] == @selector(toggleBreakpoint:))
+	{
+		[aMenuItem setTitle:[self hasBreakpointAtLine:self.caretLine] ? @"Remove Breakpoint" : @"Add Breakpoint"];
+		return self.document.path != nil;
+	}
 	else if([aMenuItem action] == @selector(takeTabSizeFrom:))
 		[aMenuItem setState:_textView.tabSize == [aMenuItem tag] ? NSControlStateValueOn : NSControlStateValueOff];
 	else if([aMenuItem action] == @selector(showTabSizeSelectorPanel:))
@@ -779,6 +789,9 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 
 - (NSImage*)imageForLine:(NSUInteger)lineNumber inColumnWithIdentifier:(id)columnIdentifier state:(GutterViewRowState)rowState
 {
+	if([columnIdentifier isEqualToString:kBreakpointsColumnIdentifier])
+		return [self breakpointImageForLine:lineNumber state:rowState];
+
 	if([columnIdentifier isEqualToString:kBookmarksColumnIdentifier])
 	{
 		// Show lightbulb only when server confirmed actions are available for this line
@@ -796,7 +809,9 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		__block std::map<size_t, NSString*> gutterImageName;
 
 		[self.document enumerateBookmarksAtLine:lineNumber block:^(text::pos_t const& pos, NSString* type, NSString* payload){
-			if(payload.length != 0)
+			if([self isDebuggerMark:type])
+				return;
+			else if(payload.length != 0)
 				gutterImageName.emplace(0, type);
 			else if([type isEqualToString:OakDocumentBookmarkIdentifier])
 				gutterImageName.emplace(1, rowState != GutterViewRowStateRegular ? @"Bookmark Hover Remove Template" : @"Bookmark Template");
@@ -820,6 +835,130 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		}
 	}
 	return nil;
+}
+
+// ===============
+// = Breakpoints =
+// ===============
+
+- (BOOL)isDebuggerMark:(NSString*)type
+{
+	return [type isEqualToString:OakDocumentBreakpointIdentifier] || [type isEqualToString:OakDocumentExecutionLineIdentifier];
+}
+
+- (void)setShowsBreakpoints:(BOOL)flag
+{
+	if(_showsBreakpoints == flag)
+		return;
+	_showsBreakpoints = flag;
+	[self updateDebuggerMarks];
+}
+
+- (void)updateDebuggerMarks
+{
+	NSArray<NSNumber*>* executionLines = [self.document linesWithMarksOfType:OakDocumentExecutionLineIdentifier] ?: @[ ];
+	if(![executionLines isEqualToArray:_executionLines ?: @[ ]])
+		[_textView setNeedsDisplay:YES];
+	_executionLines = executionLines;
+
+	BOOL const visible = _showsBreakpoints || executionLines.count || [self.document linesWithMarksOfType:OakDocumentBreakpointIdentifier].count;
+	if(visible != [gutterView visibilityForColumnWithIdentifier:kBreakpointsColumnIdentifier])
+	{
+		[gutterView setVisibility:visible forColumnWithIdentifier:kBreakpointsColumnIdentifier];
+		[gutterView setNeedsDisplay:YES];
+	}
+}
+
+- (NSUInteger)caretLine
+{
+	return text::selection_t(to_s(_textView.selectionString ?: @"1")).last().max().line;
+}
+
+- (BOOL)hasBreakpointAtLine:(NSUInteger)lineNumber
+{
+	return [[self.document linesWithMarksOfType:OakDocumentBreakpointIdentifier] containsObject:@(lineNumber)];
+}
+
+- (void)toggleBreakpointAtLine:(NSUInteger)lineNumber
+{
+	if(!self.document.path)
+		return NSBeep(); // a debugger finds breakpoints by the path
+
+	__block std::vector<text::pos_t> positions;
+	[self.document enumerateBookmarksAtLine:lineNumber block:^(text::pos_t const& pos, NSString* type, NSString* payload){
+		if([type isEqualToString:OakDocumentBreakpointIdentifier])
+			positions.push_back(pos);
+	}];
+
+	if(positions.empty())
+		[self.document setMarkOfType:OakDocumentBreakpointIdentifier atPosition:text::pos_t(lineNumber, 0) content:nil];
+	for(auto const& pos : positions)
+		[self.document removeMarkOfType:OakDocumentBreakpointIdentifier atPosition:pos];
+}
+
+- (IBAction)toggleBreakpoint:(id)sender
+{
+	[self toggleBreakpointAtLine:self.caretLine];
+}
+
+// A red dot, hollow when the debugger rejected the breakpoint. An arrow points at the
+// line where the program is stopped.
+- (NSImage*)breakpointImageForLine:(NSUInteger)lineNumber state:(GutterViewRowState)rowState
+{
+	__block BOOL hasBreakpoint = NO, isRejected = NO, isExecutionLine = NO;
+	[self.document enumerateBookmarksAtLine:lineNumber block:^(text::pos_t const& pos, NSString* type, NSString* payload){
+		if([type isEqualToString:OakDocumentExecutionLineIdentifier])
+			isExecutionLine = YES;
+		if([type isEqualToString:OakDocumentBreakpointIdentifier])
+		{
+			hasBreakpoint = YES;
+			isRejected    = payload.length != 0;
+		}
+	}];
+
+	BOOL const isHovering = rowState != GutterViewRowStateRegular;
+	if(!hasBreakpoint && !isExecutionLine && !isHovering)
+		return nil;
+
+	CGFloat const size = [self widthForColumnWithIdentifier:kBreakpointsColumnIdentifier];
+	return [NSImage imageWithSize:NSMakeSize(size, size) flipped:NO drawingHandler:^BOOL(NSRect bounds){
+		if(hasBreakpoint || isHovering)
+		{
+			NSColor* color = [NSColor.systemRedColor colorWithAlphaComponent:isHovering ? 0.5 : 1];
+			[color set];
+			NSBezierPath* dot = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(bounds, 1, 1)];
+			if(isRejected)
+			{
+				dot = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(bounds, 1.75, 1.75)];
+				dot.lineWidth = 1.5;
+				[dot stroke];
+			}
+			else
+			{
+				[dot fill];
+			}
+		}
+
+		if(isExecutionLine)
+		{
+			NSRect const r = NSInsetRect(bounds, 0.5, 1.5);
+			NSBezierPath* arrow = [NSBezierPath bezierPath];
+			[arrow moveToPoint:NSMakePoint(NSMinX(r), NSMinY(r) + NSHeight(r) * 0.25)];
+			[arrow lineToPoint:NSMakePoint(NSMidX(r), NSMinY(r) + NSHeight(r) * 0.25)];
+			[arrow lineToPoint:NSMakePoint(NSMidX(r), NSMinY(r))];
+			[arrow lineToPoint:NSMakePoint(NSMaxX(r), NSMidY(r))];
+			[arrow lineToPoint:NSMakePoint(NSMidX(r), NSMaxY(r))];
+			[arrow lineToPoint:NSMakePoint(NSMidX(r), NSMaxY(r) - NSHeight(r) * 0.25)];
+			[arrow lineToPoint:NSMakePoint(NSMinX(r), NSMaxY(r) - NSHeight(r) * 0.25)];
+			[arrow closePath];
+			[NSColor.systemYellowColor setFill];
+			[arrow fill];
+			[[NSColor colorWithWhite:0 alpha:0.5] setStroke];
+			arrow.lineWidth = 0.5;
+			[arrow stroke];
+		}
+		return YES;
+	}];
 }
 
 // =============================
@@ -852,7 +991,9 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 
 - (void)userDidClickColumnWithIdentifier:(id)columnIdentifier atLine:(NSUInteger)lineNumber
 {
-	if([columnIdentifier isEqualToString:kBookmarksColumnIdentifier])
+	if([columnIdentifier isEqualToString:kBreakpointsColumnIdentifier])
+		[self toggleBreakpointAtLine:lineNumber];
+	else if([columnIdentifier isEqualToString:kBookmarksColumnIdentifier])
 	{
 		// Lightbulb click triggers code actions
 		if(lineNumber == _cursorLine && _cursorLineHasActions)
@@ -865,7 +1006,9 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		__block NSMutableArray* content = [NSMutableArray array];
 
 		[self.document enumerateBookmarksAtLine:lineNumber block:^(text::pos_t const& pos, NSString* type, NSString* payload){
-			if(payload.length != 0)
+			if([self isDebuggerMark:type])
+				return;
+			else if(payload.length != 0)
 				[content addObject:payload];
 			else if([type isEqualToString:OakDocumentBookmarkIdentifier])
 				bookmarks.push_back(pos);
@@ -914,6 +1057,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 
 - (void)documentMarksDidChange:(NSNotification*)aNotification
 {
+	[self updateDebuggerMarks];
 	[NSNotificationCenter.defaultCenter postNotificationName:GVColumnDataSourceDidChange object:self];
 }
 

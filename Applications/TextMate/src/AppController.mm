@@ -423,6 +423,22 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Copilot Complete",                      @selector(lspCopilotComplete:),          .modifierFlags = NSEventModifierFlagOption, .key = 0x1B },
 			}
 		},
+		{ @"Debug",
+			.submenu = {
+				{ @"Start Debugging",        @selector(debugStartOrContinue:),     .modifierFlags = 0,                        .key = NSF5FunctionKey },
+				{ @"Stop Debugging",         @selector(debugStop:),                .modifierFlags = NSEventModifierFlagShift, .key = NSF5FunctionKey },
+				{ /* -------- */ },
+				{ @"Step Over",              @selector(debugStepOver:),            .modifierFlags = 0,                        .key = NSF6FunctionKey },
+				{ @"Step Into",              @selector(debugStepInto:),            .modifierFlags = 0,                        .key = NSF7FunctionKey },
+				{ @"Step Out",               @selector(debugStepOut:),             .modifierFlags = 0,                        .key = NSF8FunctionKey },
+				{ /* -------- */ },
+				{ @"Add Breakpoint",         @selector(toggleBreakpoint:),         .modifierFlags = 0,                        .key = NSF9FunctionKey },
+				{ @"Remove All Breakpoints", @selector(removeAllBreakpoints:)      },
+				{ /* -------- */ },
+				{ @"Configuration",          .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateDebugConfigurationsMenu:)] },
+				{ @"Show Debugger",          @selector(toggleDebuggerPanel:)       },
+			}
+		},
 		{ @"File Browser",
 			.submenu = {
 				{ @"New File",         @selector(newDocumentInDirectory:), @"n", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagControl },

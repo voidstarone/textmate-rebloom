@@ -9,6 +9,8 @@
 @property (nonatomic) BOOL hideStatusBar;
 @property (nonatomic) BOOL showsLineNumbers;
 - (IBAction)toggleLineNumbers:(id)sender;
+@property (nonatomic) BOOL showsBreakpoints; // the gutter column is also there when the document has any
+- (IBAction)toggleBreakpoint:(id)sender;     // on the line of the caret
 - (CGFloat)widthForColumns:(NSUInteger)columns; // including the gutter and scroller
 
 - (void)addAuxiliaryView:(NSView*)aView atEdge:(NSRectEdge)anEdge;

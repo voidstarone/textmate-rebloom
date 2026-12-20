@@ -170,6 +170,8 @@ NSNotificationName const OakDocumentDidSaveNotification          = @"OakDocument
 NSNotificationName const OakDocumentWillCloseNotification        = @"OakDocumentWillCloseNotification";
 NSNotificationName const OakDocumentWillShowAlertNotification    = @"OakDocumentWillShowAlertNotification";
 NSString* OakDocumentBookmarkIdentifier                          = @"bookmark";
+NSString* OakDocumentBreakpointIdentifier                        = @"breakpoint";
+NSString* OakDocumentExecutionLineIdentifier                     = @"execution-line";
 
 static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 
@@ -1624,6 +1626,22 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 	for(OakDocument* document in [OakDocumentController.sharedInstance documents])
 		[document removeAllMarksOfType:aMark];
 	document::marks.remove_all(to_s(aMark));
+}
+
+- (NSArray<NSNumber*>*)linesWithMarksOfType:(NSString*)aMark
+{
+	NSMutableOrderedSet<NSNumber*>* res = [NSMutableOrderedSet orderedSet];
+	if(_buffer)
+	{
+		for(auto const& mark : _buffer->get_marks(0, _buffer->size(), to_s(aMark)))
+			[res addObject:@(_buffer->convert(mark.first).line)];
+	}
+	else if(_path)
+	{
+		for(auto const& mark : document::marks.get(to_s(_path), to_s(aMark)))
+			[res addObject:@(mark.first.line)];
+	}
+	return res.array;
 }
 
 - (NSString*)stringifyMarksOfType:(NSString*)aMark

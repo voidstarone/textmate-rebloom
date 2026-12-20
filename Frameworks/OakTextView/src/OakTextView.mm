@@ -937,6 +937,18 @@ doScroll:
 	[super viewWillDraw];
 }
 
+// Drawn over the text, like the hover highlight below, so lightly.
+- (void)drawExecutionLineInRect:(NSRect)aRect
+{
+	for(NSNumber* line in [self.document linesWithMarksOfType:OakDocumentExecutionLineIdentifier])
+	{
+		GVLineRecord const first = [self lineFragmentForLine:line.unsignedIntegerValue column:0];
+		NSRect const rect = NSMakeRect(NSMinX(self.bounds), first.firstY, NSWidth(self.bounds), first.lastY - first.firstY);
+		[[NSColor.systemYellowColor colorWithAlphaComponent:0.25] setFill];
+		NSRectFillUsingOperation(NSIntersectionRect(rect, aRect), NSCompositingOperationSourceOver);
+	}
+}
+
 - (void)drawRect:(NSRect)aRect
 {
 	if(!documentView || !self.theme)
@@ -1015,6 +1027,7 @@ doScroll:
 			[self drawGhostText:context inRect:aRect];
 	}
 
+	[self drawExecutionLineInRect:aRect];
 	[self drawDiagnosticsInRect:aRect];
 
 	// Draw definition highlight underline when Cmd-hovering

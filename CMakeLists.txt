@@ -161,6 +161,7 @@ add_subdirectory(Frameworks/file)
 add_subdirectory(Frameworks/command)
 add_subdirectory(Frameworks/layout)
 add_subdirectory(Frameworks/lsp)
+add_subdirectory(Frameworks/dap)
 
 # === GUI frameworks ===
 add_subdirectory(Frameworks/OakAppKit)
@@ -179,6 +180,7 @@ add_subdirectory(Frameworks/Find)
 add_subdirectory(Frameworks/FileBrowser)
 add_subdirectory(Frameworks/OakTextView)
 add_subdirectory(Frameworks/document)
+add_subdirectory(Frameworks/Debugger)
 add_subdirectory(Frameworks/DocumentWindow)
 add_subdirectory(Frameworks/CommitWindow)
 
