@@ -1,5 +1,7 @@
 #import <Foundation/Foundation.h>
 
+@class VSCodeLanguageServer;
+
 // Posted on the main thread after a language's settings were changed.
 extern NSString* const LSPLanguageSettingsDidChangeNotification;
 
@@ -11,14 +13,26 @@ extern NSString* const LSPLanguageSettingsDidChangeNotification;
 @property (nonatomic, readonly) NSString* defaultCommand;          // empty for languages the user added
 @property (nonatomic, readonly) BOOL custom;                       // added by the user
 @property (nonatomic, readonly) BOOL enabled;                      // the default, .tm_properties can override it
-@property (nonatomic, readonly) NSString* command;
+@property (nonatomic, readonly) NSString* command;                 // the user's own, else the chosen extension's, else the default
+@property (nonatomic, readonly) BOOL hasOwnCommand;                 // the command is the user's own
+// Installed VS Code extensions with another server than the default.
+@property (nonatomic, readonly) NSArray<VSCodeLanguageServer*>* extensionServers;
+@property (nonatomic, readonly) VSCodeLanguageServer* chosenExtensionServer; // nil if the user chose none
+@property (nonatomic, readonly) BOOL usesExtensionServer;           // the command is the chosen extension's
+// A file of the extension that the command needs and that is gone, otherwise nil.
+@property (nonatomic, readonly) NSString* missingFile;
+// What the command runs, nil if it was not found.
+@property (nonatomic, readonly) NSString* executablePath;
 @property (nonatomic, readonly) NSString* initializationOptions;             // a JSON object, or empty
 @end
 
 @interface LSPLanguageRegistry : NSObject
 @property (class, readonly) LSPLanguageRegistry* sharedInstance;
 
-// The built-in languages and those the user added, by name.
+// The servers of the installed extensions. None is used before it is chosen.
+@property (nonatomic) NSArray<VSCodeLanguageServer*>* extensionServers;
+
+// The built-in languages, those the user added, and those an extension has a server for, by name.
 @property (nonatomic, readonly) NSArray<LSPLanguage*>* languages;
 
 - (LSPLanguage*)languageWithIdentifier:(NSString*)identifier;
@@ -26,8 +40,12 @@ extern NSString* const LSPLanguageSettingsDidChangeNotification;
 - (LSPLanguage*)languageForLanguageIds:(NSArray<NSString*>*)languageIds;
 
 - (void)setEnabled:(BOOL)enabled forLanguage:(NSString*)identifier;
-// An empty command restores the default one.
+// An empty command restores the chosen extension's or the default one. Setting
+// the default one also stops using the extension's.
 - (void)setCommand:(NSString*)command forLanguage:(NSString*)identifier;
+// Uses the server instead of the default, as long as its extension has this very
+// command: another needs to be chosen again. Nil stops using one.
+- (void)setExtensionServer:(VSCodeLanguageServer*)server forLanguage:(NSString*)identifier;
 // NO, changing nothing, unless empty or a JSON object.
 - (BOOL)setInitOptions:(NSString*)json forLanguage:(NSString*)identifier;
 

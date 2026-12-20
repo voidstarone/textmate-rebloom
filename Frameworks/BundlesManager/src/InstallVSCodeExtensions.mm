@@ -1,22 +1,31 @@
 #import "InstallVSCodeExtensions.h"
 #import "VSCodeExtension.h"
+#import "VSCodeLanguageServer.h"
 #import <OakAppKit/NSAlert Additions.h>
 #import <OakFoundation/NSString Additions.h>
 #import <bundles/bundles.h>
 #import <ns/ns.h>
 
 NSString* const kBundleInfoVSCodeExtensionKey = @"vscodeExtension";
+NSString* const kVSCodeExtensionIdentifierKey = @"identifier";
+NSString* const kVSCodeExtensionFolderKey     = @"folder";
 
 // A converted extension, waiting for the user to accept it
 @interface VSCodeInstallCandidate : NSObject
 @property (nonatomic) NSString* path;        // what the user picked
 @property (nonatomic) VSCodeExtension* extension;
 @property (nonatomic) VSCodeConversion* conversion;
+@property (nonatomic) VSCodeLanguageServer* server; // one it makes available, if any
 @property (nonatomic) NSString* bundlePath;  // in the temporary folder
 @property (nonatomic) NSError* error;
+@property (nonatomic, readonly, getter = isInstallable) BOOL installable;
 @end
 
 @implementation VSCodeInstallCandidate
+- (BOOL)isInstallable
+{
+	return _conversion && (!_conversion.isEmpty || _server);
+}
 @end
 
 static NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* InstalledScopeProviders ()
@@ -83,6 +92,11 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 					continue;
 				[identifiers addObject:extension.identifier];
 
+				extension.permanentFolder = isArchive ? nil : folder.stringByStandardizingPath;
+				VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:extension.identifier name:extension.name folder:extension.permanentFolder];
+				if(!server.bundledFile || [NSFileManager.defaultManager fileExistsAtPath:server.bundledFile])
+					candidate.server = server;
+
 				candidate.bundlePath = [temporaryDirectory stringByAppendingPathComponent:[extension.identifier stringByAppendingPathExtension:@"tmbundle"]];
 				candidate.conversion = [extension writeBundleToPath:candidate.bundlePath scopeProviders:scopeProviders error:&error];
 				for(NSString* scope in candidate.conversion.scopes)
@@ -120,7 +134,12 @@ static NSString* Describe (VSCodeInstallCandidate* candidate)
 		[parts addObject:Count(conversion.snippetCount, @"snippet")];
 	if(conversion.themeCount)
 		[parts addObject:Count(conversion.themeCount, @"theme")];
-	[lines addObject:[@"• " stringByAppendingString:parts.count ? [@"Adds " stringByAppendingString:[parts componentsJoinedByString:@", "]] : @"Has nothing that TextMate can use"]];
+	[lines addObject:[@"• " stringByAppendingString:parts.count ? [@"Adds " stringByAppendingString:[parts componentsJoinedByString:@", "]] : (candidate.server ? @"Adds only a language server" : @"Has nothing that TextMate can use")]];
+
+	if(candidate.server)
+		[lines addObject:[NSString stringWithFormat:@"• Language server for %@, not used unless you choose it in Settings → Language Servers: %@", [candidate.server.languageIds componentsJoinedByString:@", "], candidate.server.command]];
+	else if([VSCodeLanguageServer isServerBundledWithExtension:candidate.extension.identifier])
+		[lines addObject:@"• Its language server can only be used when it is installed from an unpacked folder that has the server, such as the one in ~/.vscode/extensions"];
 
 	if(conversion.disabledScopes.count)
 		[lines addObject:[NSString stringWithFormat:@"• Installed but disabled, as another bundle has a grammar for it: %@", [conversion.disabledScopes componentsJoinedByString:@", "]]];
@@ -189,7 +208,7 @@ void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* bundlesDirect
 		NSArray<VSCodeInstallCandidate*>* candidates = ConvertExtensions(paths, temporaryURL.path, scopeProviders);
 		dispatch_async(dispatch_get_main_queue(), ^{
 			NSArray<VSCodeInstallCandidate*>* installable = [candidates filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(VSCodeInstallCandidate* candidate, NSDictionary*){
-				return candidate.conversion && !candidate.conversion.isEmpty;
+				return candidate.isInstallable;
 			}]];
 
 			NSMutableArray* installedPaths = [NSMutableArray array];

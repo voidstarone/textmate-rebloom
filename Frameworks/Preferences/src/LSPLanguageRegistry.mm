@@ -1,6 +1,7 @@
 #import "LSPLanguageRegistry.h"
 #import "Keys.h"
 #import "AsdfTools.h"
+#import <BundlesManager/VSCodeLanguageServer.h>
 #import <io/environment.h>
 #import <io/path.h>
 #import <ns/ns.h>
@@ -11,6 +12,9 @@ static NSString* const kEnabledKey     = @"enabled";
 static NSString* const kCommandKey     = @"command";
 static NSString* const kInitOptionsKey = @"initOptions";
 static NSString* const kCustomKey      = @"custom";
+static NSString* const kExtensionKey   = @"extension"; // { identifier, command } of the chosen server
+static NSString* const kExtensionIdentifierKey = @"identifier";
+static NSString* const kExtensionCommandKey    = @"command";
 
 @interface LSPLanguage ()
 @property (nonatomic, readwrite) NSString* identifier;
@@ -20,10 +24,28 @@ static NSString* const kCustomKey      = @"custom";
 @property (nonatomic, readwrite) BOOL custom;
 @property (nonatomic, readwrite) BOOL enabled;
 @property (nonatomic, readwrite) NSString* command;
+@property (nonatomic, readwrite) BOOL hasOwnCommand;
+@property (nonatomic, readwrite) NSArray<VSCodeLanguageServer*>* extensionServers;
+@property (nonatomic, readwrite) VSCodeLanguageServer* chosenExtensionServer;
 @property (nonatomic, readwrite) NSString* initializationOptions;
 @end
 
 @implementation LSPLanguage
+- (BOOL)usesExtensionServer
+{
+	return _chosenExtensionServer && !_hasOwnCommand;
+}
+
+- (NSString*)missingFile
+{
+	NSString* file = self.usesExtensionServer ? _chosenExtensionServer.bundledFile : nil;
+	return file && ![NSFileManager.defaultManager fileExistsAtPath:file] ? file : nil;
+}
+
+- (NSString*)executablePath
+{
+	return self.missingFile ? nil : LSPPathForCommand(_command);
+}
 @end
 
 static NSArray<LSPLanguage*>* BuiltInLanguages ()
@@ -90,7 +112,7 @@ static NSString* Trim (NSString* string)
 }
 
 // Only what differs from the defaults is stored, so that a later version can
-// improve a default command: { language: { enabled, command, initOptions, custom } }.
+// improve a default command: { language: { enabled, command, initOptions, custom, extension } }.
 - (NSDictionary<NSString*, NSDictionary*>*)storedSettings
 {
 	NSMutableDictionary* res = [NSMutableDictionary dictionary];
@@ -109,25 +131,55 @@ static NSString* Trim (NSString* string)
 	for(LSPLanguage* language in res)
 		[covered addObjectsFromArray:language.languageIds];
 
-	for(NSString* identifier in stored)
-	{
-		// One added by the user may have become built-in since: its settings carry over.
-		if(![stored[identifier][kCustomKey] isEqual:@YES] || [covered containsObject:identifier])
-			continue;
+	LSPLanguage*(^unlisted)(NSString*, BOOL) = ^(NSString* identifier, BOOL custom){
 		LSPLanguage* language = [[LSPLanguage alloc] init];
 		language.identifier     = identifier;
 		language.name           = identifier;
 		language.languageIds    = @[ identifier ];
 		language.defaultCommand = @"";
-		language.custom         = YES;
-		[res addObject:language];
+		language.custom         = custom;
+		return language;
+	};
+
+	for(NSString* identifier in stored)
+	{
+		// One added by the user may have become built-in since: its settings carry over.
+		if(![stored[identifier][kCustomKey] isEqual:@YES] || [covered containsObject:identifier])
+			continue;
+		[res addObject:unlisted(identifier, YES)];
+		[covered addObject:identifier];
+	}
+
+	for(VSCodeLanguageServer* server in _extensionServers)
+	{
+		for(NSString* identifier in server.languageIds)
+		{
+			if([covered containsObject:identifier])
+				continue;
+			[res addObject:unlisted(identifier, NO)];
+			[covered addObject:identifier];
+		}
 	}
 
 	for(LSPLanguage* language in res)
 	{
 		NSDictionary* settings = stored[language.identifier];
 		language.enabled     = [settings[kEnabledKey] isEqual:@YES];
-		language.command     = StringValue(settings[kCommandKey]).length ? settings[kCommandKey] : language.defaultCommand;
+
+		NSDictionary* chosen = [settings[kExtensionKey] isKindOfClass:NSDictionary.class] ? settings[kExtensionKey] : nil;
+		NSMutableArray<VSCodeLanguageServer*>* servers = [NSMutableArray array];
+		for(VSCodeLanguageServer* server in _extensionServers)
+		{
+			if([server.command isEqualToString:language.defaultCommand] || ![[NSSet setWithArray:language.languageIds] isSubsetOfSet:[NSSet setWithArray:server.languageIds]])
+				continue;
+			[servers addObject:server];
+			if([server.extensionIdentifier isEqual:chosen[kExtensionIdentifierKey]] && [server.command isEqual:chosen[kExtensionCommandKey]])
+				language.chosenExtensionServer = server;
+		}
+		language.extensionServers = servers;
+
+		language.hasOwnCommand = StringValue(settings[kCommandKey]).length != 0;
+		language.command       = language.hasOwnCommand ? settings[kCommandKey] : (language.chosenExtensionServer.command ?: language.defaultCommand);
 		language.initializationOptions = StringValue(settings[kInitOptionsKey]);
 	}
 
@@ -163,6 +215,14 @@ static NSString* Trim (NSString* string)
 // = Changes =
 // ===========
 
+- (void)setExtensionServers:(NSArray<VSCodeLanguageServer*>*)servers
+{
+	if([_extensionServers ?: @[ ] isEqualToArray:servers ?: @[ ]])
+		return;
+	_extensionServers = [servers copy];
+	[NSNotificationCenter.defaultCenter postNotificationName:LSPLanguageSettingsDidChangeNotification object:self];
+}
+
 - (void)storeSettings:(NSDictionary*)settings forLanguage:(NSString*)identifier
 {
 	NSMutableDictionary* stored = [self.storedSettings mutableCopy];
@@ -193,10 +253,32 @@ static NSString* Trim (NSString* string)
 
 - (void)setCommand:(NSString*)command forLanguage:(NSString*)identifier
 {
+	LSPLanguage* language = [self languageWithIdentifier:identifier];
 	command = Trim(command);
-	if([command isEqualToString:[self languageWithIdentifier:identifier].defaultCommand])
-		command = nil;
-	[self setValue:(command.length ? command : nil) forSetting:kCommandKey ofLanguage:identifier];
+	if(!language || [command isEqualToString:language.command]) // must not make an extension's command the user's own
+		return;
+
+	NSMutableDictionary* settings = [self.storedSettings[identifier] mutableCopy] ?: [NSMutableDictionary dictionary];
+	BOOL const isDefault = [command isEqualToString:language.defaultCommand];
+	settings[kCommandKey] = command.length && !isDefault ? command : nil;
+	if(command.length && isDefault)
+		settings[kExtensionKey] = nil;
+	// The user's command outlives the extension that had the language listed.
+	if(settings[kCommandKey] && ![self isBuiltIn:language])
+		settings[kCustomKey] = @YES;
+	[self storeSettings:settings forLanguage:identifier];
+}
+
+- (BOOL)isBuiltIn:(LSPLanguage*)language
+{
+	return language.defaultCommand.length != 0;
+}
+
+- (void)setExtensionServer:(VSCodeLanguageServer*)server forLanguage:(NSString*)identifier
+{
+	if(server && ![[self languageWithIdentifier:identifier].extensionServers containsObject:server])
+		return;
+	[self setValue:(server ? @{ kExtensionIdentifierKey: server.extensionIdentifier, kExtensionCommandKey: server.command } : nil) forSetting:kExtensionKey ofLanguage:identifier];
 }
 
 - (BOOL)setInitOptions:(NSString*)json forLanguage:(NSString*)identifier

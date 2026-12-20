@@ -1,5 +1,6 @@
 #import "VSCodeExtension.h"
 #import "VSCodeSnippet.h"
+#import "InstallVSCodeExtensions.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <regexp/regexp.h>
 #import <ns/ns.h>
@@ -654,11 +655,14 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	|| ![self writeThemesWithWriter:writer conversion:conversion error:error])
 		return nil;
 
+	NSMutableDictionary* origin = [NSMutableDictionary dictionaryWithDictionary:@{ kVSCodeExtensionIdentifierKey: _identifier, @"version": AsString(_manifest[@"version"]) ?: @"" }];
+	origin[kVSCodeExtensionFolderKey] = _permanentFolder;
+
 	NSMutableDictionary* info = [NSMutableDictionary dictionaryWithDictionary:@{
-		@"name":            _name,
-		@"uuid":            _bundleIdentifier.UUIDString,
-		@"mainMenu":        @{ @"items": menuItems },
-		@"vscodeExtension": @{ @"identifier": _identifier, @"version": AsString(_manifest[@"version"]) ?: @"" },
+		@"name":     _name,
+		@"uuid":     _bundleIdentifier.UUIDString,
+		@"mainMenu": @{ @"items": menuItems },
+		kBundleInfoVSCodeExtensionKey: origin,
 	}];
 	info[@"description"] = [self localize:_manifest[@"description"]];
 	info[@"contactName"] = AsString(_manifest[@"publisher"]);

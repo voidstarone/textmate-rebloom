@@ -1,5 +1,7 @@
 #import "Preferences.h"
 
+@class VSCodeLanguageServer;
+
 // The pane's identifier, for showWindowWithPaneIdentifier:.
 extern NSString* const kLanguageServersPreferencesIdentifier;
 
@@ -7,6 +9,10 @@ extern NSString* const kLanguageServersPreferencesIdentifier;
 @property (nonatomic, readonly) NSImage* toolbarItemImage;
 @property (nonatomic, readonly) NSTableView* tableView;
 @property (nonatomic, readonly) NSTextView* optionsTextView;
+// The servers for the selected language: the default and those of VS Code extensions.
+@property (nonatomic, readonly) NSPopUpButton* serverPopUpButton;
+// Uses the server for the selected language, after the user agreed. Nil for the default.
+- (void)useExtensionServer:(VSCodeLanguageServer*)server;
 // Runs the executable for the selected language, with the same arguments.
 - (void)useServerAtPath:(NSString*)path;
 @end

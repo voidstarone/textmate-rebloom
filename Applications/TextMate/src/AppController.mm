@@ -24,6 +24,7 @@
 #import <MenuBuilder/MenuBuilder.h>
 #import <MenuBuilder/MBMenuDelegate.h>
 #import <Preferences/Keys.h>
+#import <Preferences/LSPLanguageRegistry.h>
 #import "ContextualBundleMenus.h"
 #import <Preferences/Preferences.h>
 #import <Preferences/TerminalPreferences.h>
@@ -602,6 +603,8 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		}
 	}
 	[BundlesManager.sharedInstance loadBundlesIndex];
+	// Before documents are opened, as it decides about their language server.
+	[LSPLanguageRegistry.sharedInstance bind:@"extensionServers" toObject:BundlesManager.sharedInstance withKeyPath:@"vscodeLanguageServers" options:nil];
 
 	if(BOOL restoreSession = ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableSessionRestoreKey])
 	{

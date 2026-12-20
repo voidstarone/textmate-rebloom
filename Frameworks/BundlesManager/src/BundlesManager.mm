@@ -2,6 +2,7 @@
 #import <bundles/load.h>
 #import "InstallBundleItems.h"
 #import "InstallVSCodeExtensions.h"
+#import "VSCodeLanguageServer.h"
 #import <OakSystem/application.h>
 #import <OakAppKit/NSAlert Additions.h>
 #import <OakFoundation/OakFoundation.h>
@@ -767,6 +768,16 @@ namespace
 	if(!_bundles)
 		_bundles = [self bundlesByLoadingIndex];
 	return _bundles;
+}
+
++ (NSSet*)keyPathsForValuesAffectingVscodeLanguageServers
+{
+	return [NSSet setWithObject:@"bundles"];
+}
+
+- (NSArray<VSCodeLanguageServer*>*)vscodeLanguageServers
+{
+	return [VSCodeLanguageServer serversOfBundlesInDirectory:VSCodeBundlesDirectory()];
 }
 
 - (NSArray<Bundle*>*)bundlesByLoadingIndex

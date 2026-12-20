@@ -1,6 +1,7 @@
 #import "../src/LSPServerConfiguration.h"
 #import "../src/LSPManager.h"
 #import <Preferences/LSPLanguageRegistry.h>
+#import <BundlesManager/VSCodeLanguageServer.h>
 #import <Preferences/Keys.h>
 #import <Preferences/AsdfTools.h>
 #import <document/OakDocument.h>
@@ -18,6 +19,7 @@ static void WithProject (void(^block)(NSString* folder, LSPLanguageRegistry* reg
 		id previous = [defaults objectForKey:kUserDefaultsLSPLanguagesKey];
 		[defaults removeObjectForKey:kUserDefaultsLSPLanguagesKey];
 		block(folder, LSPLanguageRegistry.sharedInstance);
+		LSPLanguageRegistry.sharedInstance.extensionServers = nil;
 		if(previous)
 				[defaults setObject:previous forKey:kUserDefaultsLSPLanguagesKey];
 		else	[defaults removeObjectForKey:kUserDefaultsLSPLanguagesKey];
@@ -196,5 +198,54 @@ void test_asdf_versions_per_project ()
 		OAK_ASSERT([at(@"home/lacks").executable isEqualToString:@"/opt/tools/gopls"]);
 		OAK_ASSERT([at(@"home/old").executable isEqualToString:shim]);
 		OAK_ASSERT([at(@"home/old").arguments isEqual:@[ @"-v" ]]);
+	});
+}
+
+// .tm_properties, the user's command, the chosen extension's, the default.
+void test_extension_server_precedence ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		NSString* plain   = Write(folder, @"a.py", @"");
+		NSString* project = Write(folder, @"sub/b.py", @"");
+		Write(folder, @"sub/.tm_properties", @"lspCommand = \"project-server\"\n");
+		NSString*(^executable)(NSString*) = ^(NSString* path){ return [LSPServerConfiguration configurationForPath:path fileType:@"source.python" directory:nil asdf:nil].executable; };
+
+		VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:@"ms-python.vscode-pylance" name:@"Pylance" folder:nil];
+		registry.extensionServers = @[ server ];
+		[registry setEnabled:YES forLanguage:@"python"];
+		OAK_ASSERT([executable(plain) isEqualToString:@"pyright-langserver"]);
+		[registry setExtensionServer:server forLanguage:@"python"];
+		OAK_ASSERT([executable(plain) isEqualToString:@"basedpyright-langserver"]);
+		OAK_ASSERT([executable(project) isEqualToString:@"project-server"]);
+		[registry setCommand:@"my-server" forLanguage:@"python"];
+		OAK_ASSERT([executable(plain) isEqualToString:@"my-server"]);
+		[registry setCommand:@"" forLanguage:@"python"];
+		registry.extensionServers = @[ ];
+		OAK_ASSERT([executable(plain) isEqualToString:@"pyright-langserver"]);
+		[registry setEnabled:NO forLanguage:@"python"];
+		registry.extensionServers = @[ server ];
+		OAK_ASSERT(executable(plain) == nil); // choosing a server does not turn it on
+	});
+}
+
+void test_extension_server_in_a_script ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		NSString* script = Write(folder, @"my ext/dist/server.js", @"");
+		VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:@"ms-pyright.pyright" name:@"Pyright" folder:[folder stringByAppendingPathComponent:@"my ext"]];
+		registry.extensionServers = @[ server ];
+		[registry setExtensionServer:server forLanguage:@"python"];
+		[registry setEnabled:YES forLanguage:@"python"];
+
+		NSString* path = Write(folder, @"a.py", @"");
+		LSPServerConfiguration* configuration = [LSPServerConfiguration configurationForPath:path fileType:@"source.python" directory:nil asdf:nil];
+		OAK_ASSERT([configuration.executable isEqualToString:@"node"]);
+		OAK_ASSERT([configuration.arguments isEqual:(@[ script, @"--stdio" ])]);
+
+		// Without the script the launch fails for it, as for any missing server.
+		[NSFileManager.defaultManager removeItemAtPath:script error:nil];
+		configuration = [LSPServerConfiguration configurationForPath:path fileType:@"source.python" directory:nil asdf:nil];
+		OAK_ASSERT([configuration.executable isEqualToString:script]);
+		OAK_ASSERT_EQ(configuration.arguments.count, 0);
 	});
 }

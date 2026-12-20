@@ -159,10 +159,19 @@ NSString* LSPLanguageIdForFile (NSString* path, NSString* fileType)
 	for(size_t i = 1; i < parts.size(); ++i)
 		[arguments addObject:to_ns(parts[i])];
 
+	NSString* executable = to_ns(parts[0]).stringByExpandingTildeInPath;
+
+	// Run the missing file itself: launching fails naming it, while node would
+	// start and then look like a server that crashed.
+	if(NSString* missingFile = isDefault ? language.missingFile : nil)
+	{
+		executable = missingFile;
+		arguments  = [NSMutableArray array];
+	}
+
 	// A bare name or a shim runs the asdf version selected for the file. A location
 	// chosen in Settings is the default only: a project's own version replaces it.
 	// One in .tm_properties was set for the project, so it stays.
-	NSString* executable   = to_ns(parts[0]).stringByExpandingTildeInPath;
 	NSString* name         = executable.lastPathComponent;
 	BOOL const isShim      = [executable.stringByDeletingLastPathComponent isEqualToString:asdf.shimsDirectory];
 	BOOL const anyVersion  = isShim || ![executable containsString:@"/"];

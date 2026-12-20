@@ -21,6 +21,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUUID* bundleIdentifier;                   // the same for all versions of the extension
 @property (nonatomic, readonly) NSArray<NSString*>* unsupportedContributions; // E.g. ‘3 commands’
 
+// Recorded in the bundle when set, as a language server in the folder is used from there.
+@property (nonatomic, copy, nullable) NSString* permanentFolder;
+
 + (nullable instancetype)extensionWithFolder:(NSString*)folder error:(NSError**)error;
 
 // ‘scopeProviders’ has the bundles with a grammar for a scope. When one is not
