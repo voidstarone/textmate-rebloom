@@ -98,6 +98,8 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 	NSInteger _expandingChildrenCounter;
 	NSInteger _collapsingChildrenCounter;
 	NSInteger _nestedCollapsingChildrenCounter;
+
+	NSURL* _optionClickedURL; // opened by the latest click, which may be the first of a double-click
 }
 @property (nonatomic) BOOL canExpandSymbolicLinks;
 @property (nonatomic) BOOL canExpandPackages;
@@ -388,6 +390,11 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 
 - (void)openItems:(NSArray<FileItem*>*)items animate:(BOOL)animateFlag
 {
+	[self openItems:items animate:animateFlag inOtherPane:NO];
+}
+
+- (void)openItems:(NSArray<FileItem*>*)items animate:(BOOL)animateFlag inOtherPane:(BOOL)otherPaneFlag
+{
 	NSMutableArray<FileItem*>* itemsToOpen              = [NSMutableArray array];
 	NSMutableArray<FileItem*>* itemsToOpenInTextMate    = [NSMutableArray array];
 	NSMutableArray<FileItem*>* itemsToShowInFinder      = [NSMutableArray array];
@@ -431,25 +438,91 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		[NSWorkspace.sharedWorkspace openURL:item.resolvedURL];
 
 	if(itemsToOpenInTextMate.count > 0)
-		[self.delegate fileBrowser:self openURLs:[itemsToOpenInTextMate valueForKeyPath:@"URL"]];
+	{
+		NSArray<NSURL*>* urls = [itemsToOpenInTextMate valueForKeyPath:@"URL"];
+		if(otherPaneFlag)
+				[self.delegate fileBrowser:self openURLsInOtherPane:urls];
+		else	[self.delegate fileBrowser:self openURLs:urls];
+	}
+}
+
+// Not a folder, package, or link to one.
+- (BOOL)isPlainFile:(FileItem*)item
+{
+	return item && !item.isDirectory && !item.isLinkToDirectory && !item.isPackage && !item.isLinkToPackage && !item.isApplication;
+}
+
+// The files among the selected items, with the clicked one last, as that is the one to select.
+- (NSArray<FileItem*>*)selectedPlainFiles
+{
+	NSMutableArray<FileItem*>* res = [NSMutableArray array];
+	for(FileItem* item in self.selectedItems)
+	{
+		if([self isPlainFile:item])
+			[res addObject:item];
+	}
+
+	FileItem* clickedItem = [self.outlineView itemAtRow:self.outlineView.clickedRow];
+	if([res containsObject:clickedItem])
+	{
+		[res removeObject:clickedItem];
+		[res addObject:clickedItem];
+	}
+	return res;
+}
+
+// Binary files open in their own application, so there is nothing to show in a pane.
+- (NSArray<FileItem*>*)selectedItemsForOtherPane
+{
+	return [self.selectedPlainFiles filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(FileItem* item, NSDictionary* bindings){
+		return item.URL.isFileURL && !is_binary(item.URL.fileSystemRepresentation);
+	}]];
+}
+
+- (BOOL)isOptionClick:(NSEvent*)anEvent
+{
+	NSEventModifierFlags const flags = anEvent.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagOption|NSEventModifierFlagShift|NSEventModifierFlagCommand);
+	return anEvent.type == NSEventTypeLeftMouseUp && flags == NSEventModifierFlagOption;
 }
 
 - (void)didSingleClickOutlineView:(id)sender
 {
+	_optionClickedURL = nil;
+	if([self isOptionClick:NSApp.currentEvent])
+	{
+		FileItem* item = [self.outlineView itemAtRow:self.outlineView.clickedRow];
+		if([self isPlainFile:item])
+		{
+			_optionClickedURL = item.URL;
+			[self openItems:self.selectedPlainFiles animate:NO inOtherPane:YES];
+		}
+		return;
+	}
+
 	if(NSEvent.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagShift|NSEventModifierFlagCommand))
 		return;
 
 	if([NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsFileBrowserSingleClickToOpenKey])
 	{
 		FileItem* item = [self.outlineView itemAtRow:self.outlineView.clickedRow];
-		if(item && !item.isDirectory && !item.isLinkToDirectory && !item.isPackage && !item.isLinkToPackage && !item.isApplication)
+		if([self isPlainFile:item])
 			[self openItems:@[ item ] animate:NO];
 	}
 }
 
 - (void)didDoubleClickOutlineView:(id)sender
 {
-	[self openItems:self.selectedItems animate:YES];
+	NSEvent* const event = NSApp.currentEvent;
+	if(event.type == NSEventTypeLeftMouseUp && _optionClickedURL)
+	{
+		// The first click of this double-click opened the file, and made the other pane the active one.
+		FileItem* item = [self.outlineView itemAtRow:self.outlineView.clickedRow];
+		BOOL const didOpen = [item.URL isEqual:_optionClickedURL];
+		_optionClickedURL = nil;
+		if(didOpen)
+			return;
+	}
+	[self openItems:self.selectedItems animate:YES inOtherPane:[self isOptionClick:event]];
 }
 
 // ===============
@@ -482,6 +555,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 
 	MBMenu const items = {
 		{ @"Open",                    @selector(openSelectedItems:)           },
+		{ @"Open in Other Pane",      @selector(openSelectedItemsInOtherPane:) },
 		{ openWithTitle,              @selector(openWithMenuAction:), .delegate = _openWithMenuDelegate, .representedObject = openWithAppURL },
 		{ /* -------- */ },
 		{ @"Show Original",           @selector(showOriginal:)                },
@@ -601,6 +675,11 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 - (void)openSelectedItems:(id)sender
 {
 	[self openItems:self.selectedItems animate:YES];
+}
+
+- (void)openSelectedItemsInOtherPane:(id)sender
+{
+	[self openItems:self.selectedItemsForOtherPane animate:YES inOtherPane:YES];
 }
 
 - (void)openWithMenuAction:(id)sender
@@ -1005,6 +1084,8 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		res = self.directoryURLForNewItems ? YES : NO;
 	else if(menuItem.action == @selector(openSelectedItems:))
 		hideAndDisable = previewableItems.count == 0;
+	else if(menuItem.action == @selector(openSelectedItemsInOtherPane:))
+		hideAndDisable = self.selectedItemsForOtherPane.count == 0;
 	else if(menuItem.action == @selector(openWithMenuAction:))
 		hideAndDisable = previewableItems.count == 0 || selectedItems.count == 1 && selectedItems.firstObject.isApplication;
 	else if(menuItem.action == @selector(showSelectedEntriesInFinder:))

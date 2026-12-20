@@ -11,10 +11,12 @@
 #import "../src/TerminalPanelViewController.h"
 #import "../src/DocumentWindowController.h"
 #import "../src/EditorSplitView.h"
+#import "../src/EditorPane.h"
 #import <OakTextView/OakTextView.h>
 #import <OakTabBarView/OakTabBarView.h>
 #import <OakTextView/OakDocumentView.h>
 #import <document/OakDocument.h>
+#import <document/OakDocumentController.h>
 #import <lsp/LSPManager.h>
 #import <lsp/LSPClient.h>
 #include <objc/runtime.h>
@@ -1627,6 +1629,103 @@ void test_split_editor_layout_and_tabs ()
 
         [window setSelectedDocument:nil]; [window setDocuments:@[]];
         for(OakDocument* document in documents) [document close];
+        [window close];
+        [DocumentWindowController enableSessionSave];
+    });
+    OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:folder error:nil]);
+}
+
+// Opening files in the other pane, as Option-clicking them in the file browser
+// does: beside the active pane, which then swaps roles with it.
+void test_split_editor_file_browser_opens_in_other_pane ()
+{
+    NSString* folder = [@"/tmp/textmate-other-pane-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    OAK_ASSERT([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil]);
+    NSMutableDictionary<NSString*, OakDocument*>* docs = [NSMutableDictionary dictionary];
+    NSURL* (^url)(NSString*) = ^(NSString* name){ return [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]]; };
+    __block DocumentWindowController* window;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [NSApplication sharedApplication];
+        [DocumentWindowController disableSessionSave];
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{ @"disableBundleSuggestions": @YES }];
+        window = [[DocumentWindowController alloc] init];
+        [window.window setContentSize:NSMakeSize(900, 500)];
+        for(NSString* name in @[ @"a", @"b", @"c", @"d", @"e" ]) {
+            OAK_ASSERT([@"one two three\n" writeToURL:url(name) atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            docs[name] = [OakDocumentController.sharedInstance documentWithPath:url(name).path];
+            docs[name].fileType = @"text.plain";
+        }
+    });
+    BOOL (^waitFor)(BOOL(^)(void)) = ^BOOL(BOOL(^condition)(void)){
+        for(int i = 0; i < 500; ++i) {
+            __block BOOL done = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{ done = condition(); });
+            if(done) return YES;
+            usleep(10000);
+        }
+        return NO;
+    };
+    void (^open)(NSArray<NSString*>*) = ^(NSArray<NSString*>* names){
+        NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+        for(NSString* name in names) [urls addObject:url(name)];
+        dispatch_sync(dispatch_get_main_queue(), ^{ [(id)window fileBrowser:nil openURLsInOtherPane:urls]; });
+    };
+    // Tabs of each pane, “*” before the one shown, and “>” before the active pane.
+    NSString* (^state)(void) = ^{
+        NSMutableArray<NSString*>* res = [NSMutableArray array];
+        for(EditorPane* pane in [window valueForKeyPath:@"editorSplitView.panes"]) {
+            NSString* str = pane == [window valueForKey:@"activePane"] ? @">" : @"";
+            OakDocument* shown = [pane valueForKeyPath:@"textView.document"];
+            for(OakDocument* doc in [pane valueForKey:@"documents"])
+                str = [str stringByAppendingFormat:@"%@%@", doc == shown ? @"*" : @"", doc.displayName];
+            [res addObject:str];
+        }
+        return [res componentsJoinedByString:@"|"];
+    };
+    void (^expect)(NSString*) = ^(NSString* expected){
+        __block NSString* last;
+        BOOL const ok = waitFor(^BOOL{ last = state(); return [last isEqualToString:expected]; });
+        OAK_MASSERT(([NSString stringWithFormat:@"expected %@, got %@", expected, last].UTF8String), ok);
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            // The window follows the active pane.
+            OAK_ASSERT(window.selectedDocument == window.textView.document);
+            OAK_ASSERT(window.window.firstResponder == window.textView);
+        });
+    };
+
+    open(@[ @"a" ]);        expect(@">*a");      // nothing to split: no empty pane beside it
+    open(@[ ]);             expect(@">*a");
+    open(@[ @"missing" ]);  // a new, empty document
+    OAK_ASSERT(waitFor(^BOOL{ return split_test_panes(window).count == 2; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [window performCloseTab:nil];
+        OAK_ASSERT(split_test_panes(window).count == 1);
+        // Unsaved changes are kept, and so is the caret's place.
+        [window.textView insertText:@"edited "];
+    });
+
+    open(@[ @"a" ]);        expect(@"*a|>*a");   // open only in the active pane: shown in both
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(docs[@"a"].isDocumentEdited && [docs[@"a"].content hasPrefix:@"edited one"]);
+        OAK_ASSERT([window.textView.selectionString isEqualToString:@"1:8"]);
+    });
+
+    // The panes alternate: from the right one the left one is used.
+    open(@[ @"b" ]);        expect(@">a*b|*a");
+    open(@[ @"c" ]);        expect(@"a*b|>a*c");
+    open(@[ @"a" ]);        expect(@">b*a|a*c"); // its tab there is selected, moved beside the last one as for a plain click
+    open(@[ @"d", @"e" ]);  expect(@"b*a|>acd*e"); // several files: one swap, the last one selected
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        // With the focus outside the panes, the last edited one counts.
+        window.fileBrowserVisible = YES;
+        [window.window makeFirstResponder:[window valueForKeyPath:@"fileBrowser.outlineView"]];
+        OAK_ASSERT(window.window.firstResponder != window.textView);
+    });
+    open(@[ @"b" ]);        expect(@">a*b|acd*e");
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(docs[@"a"].isDocumentEdited && [docs[@"a"].content hasPrefix:@"edited one"]);
+        [window setSelectedDocument:nil]; [window setDocuments:@[]];
         [window close];
         [DocumentWindowController enableSessionSave];
     });

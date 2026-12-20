@@ -5,6 +5,7 @@
 
 @protocol FileBrowserDelegate
 - (void)fileBrowser:(FileBrowserViewController*)fileBrowser openURLs:(NSArray*)someURLs;
+- (void)fileBrowser:(FileBrowserViewController*)fileBrowser openURLsInOtherPane:(NSArray<NSURL*>*)someURLs; // the last one is to be selected
 - (void)fileBrowser:(FileBrowserViewController*)fileBrowser closeURL:(NSURL*)anURL;
 @end
 
