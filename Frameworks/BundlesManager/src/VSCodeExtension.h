@@ -25,6 +25,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Recorded in the bundle when set, as a language server in the folder is used from there.
 @property (nonatomic, copy, nullable) NSString* permanentFolder;
 
+// The ‘identifier’ of an extension, which is in lowercase and of limited length.
++ (NSString*)identifierForExtensionNamed:(NSString*)name publisher:(NSString*)publisher;
+
 + (nullable instancetype)extensionWithFolder:(NSString*)folder error:(NSError**)error;
 
 // ‘scopeProviders’ has the bundles with a grammar for a language, by the scope from

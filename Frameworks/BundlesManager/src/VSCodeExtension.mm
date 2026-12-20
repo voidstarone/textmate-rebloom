@@ -567,6 +567,11 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 @end
 
 @implementation VSCodeExtension
++ (NSString*)identifierForExtensionNamed:(NSString*)name publisher:(NSString*)publisher
+{
+	return SafeName([NSString stringWithFormat:@"%@.%@", publisher, name].lowercaseString);
+}
+
 + (instancetype)extensionWithFolder:(NSString*)folder error:(NSError**)error
 {
 	return [[self alloc] initWithFolder:folder error:error];
@@ -593,7 +598,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 			return nil;
 		}
 
-		_identifier       = SafeName([NSString stringWithFormat:@"%@.%@", publisher ?: @"unknown", name].lowercaseString);
+		_identifier       = [VSCodeExtension identifierForExtensionNamed:name publisher:publisher ?: @"unknown"];
 		_name             = [self localize:_manifest[@"displayName"]] ?: name;
 		_bundleIdentifier = StableUUID(_identifier);
 	}
