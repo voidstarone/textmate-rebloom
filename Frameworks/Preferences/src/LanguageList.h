@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import "PluginKind.h"
 
 @class LanguageChoices;
 @class LSPLanguageRegistry;
@@ -21,6 +22,7 @@ typedef NS_ENUM(NSUInteger, LanguageNodeKind) {
 @interface LanguageNode : NSObject
 @property (nonatomic, readonly) NSString* identifier;       // the same after a reload
 @property (nonatomic, readonly) LanguageNodeKind kind;
+@property (nonatomic, readonly) PluginKind pluginKind;       // only for plugins
 @property (nonatomic, readonly) NSString* title;
 @property (nonatomic, readonly) NSString* fullTitle;        // also says which plugin and language it belongs to
 @property (nonatomic, readonly) NSString* detail;           // for plugins and servers, where they come from

@@ -140,6 +140,7 @@ NSString* const kUserDefaultsLineNumberFontNameKey      = @"lineNumberFontName";
 NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey = @"lspShowInlineDiagnostics";
 NSString* const kUserDefaultsLanguageChoicesKey          = @"languageChoices";
 NSString* const kUserDefaultsLanguageParsersUsedKey      = @"languageParsersUsed";
+NSString* const kUserDefaultsBundlesPreferencesTabKey    = @"bundlesPreferencesTab";
 NSString* const kUserDefaultsLSPLanguagesKey             = @"lspLanguages";
 NSString* const kUserDefaultsLSPFollowExtensionUpdatesKey = @"lspFollowExtensionUpdates";
 

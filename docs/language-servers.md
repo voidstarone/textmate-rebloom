@@ -62,7 +62,7 @@ Extensions do not declare their server, so TextMate has a list of known ones:
 
 Languages without a default server, such as Zig, are listed while such an extension is installed.
 
-- **Servers that are part of an extension** are programs from its publisher, run from the extension's folder. They are only available when the extension was installed from an unpacked folder, as in `~/.vscode/extensions`, not from a `.vsix` file. The folder must stay in place, or be replaced by that of a newer version as VS Code does. Otherwise the server is shown as not found until you add the extension again in **Settings → Bundles**. A server file that links to something outside of the extension is not offered.
+- **Servers that are part of an extension** are programs from its publisher, run from the extension's folder. They are only available when the extension was installed from an unpacked folder, as in `~/.vscode/extensions`, not from a `.vsix` file. The folder must stay in place, or be replaced by that of a newer version as VS Code does. Otherwise the server is shown as not found until you add the extension again in **Settings → Bundles → VS Code Extensions**. A server file that links to something outside of the extension is not offered.
 - **Servers from `PATH`** are not installed by TextMate. They are shown as not found like any other.
 - The server of Pylance may only be used with Microsoft's products, so a free alternative takes its place. The same goes for the C/C++ extension (`ms-vscode.cpptools`), for which that is `clangd`, the default.
 - Extensions not in the list, or whose server is the default, change nothing.

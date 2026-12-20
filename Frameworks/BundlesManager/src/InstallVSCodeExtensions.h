@@ -5,6 +5,7 @@ extern NSString* const kBundleInfoVSCodeExtensionKey;
 
 // Keys in the dictionary that is its value
 extern NSString* const kVSCodeExtensionIdentifierKey;
+extern NSString* const kVSCodeExtensionVersionKey;
 extern NSString* const kVSCodeExtensionFolderKey; // where it was converted from, absent if that was an archive
 
 // Differs between installations of the same extension, unless one replaced the other.

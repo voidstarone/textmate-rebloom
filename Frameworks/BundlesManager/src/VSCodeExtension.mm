@@ -709,7 +709,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	|| ![self writeThemesWithWriter:writer conversion:conversion error:error])
 		return nil;
 
-	NSMutableDictionary* origin = [NSMutableDictionary dictionaryWithDictionary:@{ kVSCodeExtensionIdentifierKey: _identifier, @"version": AsString(_manifest[@"version"]) ?: @"" }];
+	NSMutableDictionary* origin = [NSMutableDictionary dictionaryWithDictionary:@{ kVSCodeExtensionIdentifierKey: _identifier, kVSCodeExtensionVersionKey: AsString(_manifest[@"version"]) ?: @"" }];
 	origin[kVSCodeExtensionFolderKey] = _permanentFolder;
 
 	NSMutableDictionary* info = [NSMutableDictionary dictionaryWithDictionary:@{

@@ -1,7 +1,5 @@
 @class BundleGrammar;
 
-extern NSString* const kBundleCategoryVSCode; // of those made from VS Code extensions
-
 @interface Bundle : NSObject
 - (instancetype)initWithIdentifier:(NSUUID*)anIdentifier;
 
@@ -26,6 +24,10 @@ extern NSString* const kBundleCategoryVSCode; // of those made from VS Code exte
 @property (nonatomic)                        NSString* path;
 @property (nonatomic)                        NSDate*   lastUpdated;
 @property (nonatomic, getter = isDependency) BOOL      dependency; // Another bundle depends on us
+
+// Only for bundles made from a VS Code extension
+@property (nonatomic) NSString*                     extensionIdentifier; // E.g. ‘ms-python.python’
+@property (nonatomic) NSString*                     extensionVersion;
 
 // Generated
 @property (nonatomic, readonly)                        BOOL hasUpdate;

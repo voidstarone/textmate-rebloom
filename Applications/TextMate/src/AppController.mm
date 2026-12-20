@@ -23,6 +23,7 @@
 #import <OakTextView/OakDocumentView.h>
 #import <MenuBuilder/MenuBuilder.h>
 #import <MenuBuilder/MBMenuDelegate.h>
+#import <Preferences/BundlesPreferences.h>
 #import <Preferences/Keys.h>
 #import <Preferences/LSPLanguageRegistry.h>
 #import <Preferences/LanguageChoices.h>
@@ -87,7 +88,10 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		[BundlesManager.sharedInstance installBundleItemsAtPaths:itemsToInstall];
 
 	if([extensionsToInstall count])
-		[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:extensionsToInstall completionHandler:^(NSUInteger installedCount){ }];
+		[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:extensionsToInstall completionHandler:^(NSArray<Bundle*>* installed){
+			if(installed.count) // show where it went
+				[Preferences.sharedInstance openLink:[SettingsLink linkToItem:installed.firstObject.identifier.UUIDString inPane:kBundlesPreferencesIdentifier title:nil]];
+		}];
 
 	for(NSString* path in plugInsToInstall)
 		[TMPlugInController.sharedInstance installPlugInAtPath:path];

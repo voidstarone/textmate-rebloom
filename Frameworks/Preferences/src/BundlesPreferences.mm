@@ -1,166 +1,18 @@
 #import "BundlesPreferences.h"
+#import "NativeBundlesViewController.h"
+#import "VSCodeExtensionsViewController.h"
 #import "Keys.h"
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <BundlesManager/BundlesManager.h>
-#import <OakFoundation/OakFoundation.h>
 #import <OakAppKit/OakUIConstructionFunctions.h>
-#import <OakAppKit/OakScopeBarView.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 NSString* const kBundlesPreferencesIdentifier = @"Bundles";
 
-static NSUserInterfaceItemIdentifier const kTableColumnIdentifierInstalled   = @"Installed";
-static NSUserInterfaceItemIdentifier const kTableColumnIdentifierBundleName  = @"BundleName";
-static NSUserInterfaceItemIdentifier const kTableColumnIdentifierWebLink     = @"WebLink";
-static NSUserInterfaceItemIdentifier const kTableColumnIdentifierUpdated     = @"Updated";
-static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @"Description";
-
-@interface BundleInstallHelper : NSObject
-@property (nonatomic) NSMutableSet* bundlesBeingInstalled;
-@property (nonatomic) NSString* bundleInstallActivityText;
-@property (nonatomic, getter = isBusy, readonly) BOOL busy;
-@property (nonatomic, readonly) NSString* activityText;
-@end
-
-@implementation BundleInstallHelper
-+ (instancetype)sharedInstance
+@interface BundlesPreferences ()
 {
-	static BundleInstallHelper* sharedInstance = [self new];
-	return sharedInstance;
+	NSObject* _source;
+	NSView* _contentView;
 }
-
-+ (NSSet*)keyPathsForValuesAffectingBusy
-{
-	return [NSSet setWithObjects:@"bundlesBeingInstalled", nil];
-}
-
-+ (NSSet*)keyPathsForValuesAffectingActivityText
-{
-	return [NSSet setWithObjects:@"bundleInstallActivityText", nil];
-}
-
-- (instancetype)init
-{
-	if(self = [super init])
-	{
-		_bundlesBeingInstalled = [NSMutableSet set];
-	}
-	return self;
-}
-
-- (BOOL)isBusy
-{
-	return _bundlesBeingInstalled.count != 0;
-}
-
-- (NSString*)activityText
-{
-	if(_bundleInstallActivityText)
-		return _bundleInstallActivityText;
-
-	if(NSDate* date = [NSUserDefaults.standardUserDefaults objectForKey:kUserDefaultsLastBundleUpdateCheckKey])
-	{
-		NSString* dateString = [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle];
-#if defined(MAC_OS_X_VERSION_10_15) && (MAC_OS_X_VERSION_10_15 <= MAC_OS_X_VERSION_MAX_ALLOWED)
-		if(@available(macos 10.15, *))
-			dateString = -[date timeIntervalSinceNow] < 5 ? @"Just now" : [[[NSRelativeDateTimeFormatter alloc] init] localizedStringForDate:date relativeToDate:NSDate.now];
-#endif
-		return [NSString stringWithFormat:@"Bundle index last updated: %@", dateString];
-	}
-
-	return @"";
-}
-
-- (void)installBundle:(Bundle*)bundle
-{
-	if([_bundlesBeingInstalled containsObject:bundle])
-		return;
-
-	[self willChangeValueForKey:@"bundlesBeingInstalled"];
-	[_bundlesBeingInstalled addObject:bundle];
-	[self didChangeValueForKey:@"bundlesBeingInstalled"];
-
-	self.bundleInstallActivityText = [NSString stringWithFormat:@"Installing ‘%@’ bundle…", bundle.name];
-
-	[BundlesManager.sharedInstance installBundles:@[ bundle ] completionHandler:^(NSArray<Bundle*>* bundles){
-		if(!bundle.installed)
-			self.bundleInstallActivityText = [NSString stringWithFormat:@"Error installing ‘%@’ bundle.", bundle.name];
-		else if(bundles.count == 1)
-			self.bundleInstallActivityText = [NSString stringWithFormat:@"Installed ‘%@’ bundle.", bundle.name];
-		else if(bundles.count == 2)
-			self.bundleInstallActivityText = [NSString stringWithFormat:@"Installed ‘%@’ bundle and one dependency.", bundle.name];
-		else
-			self.bundleInstallActivityText = [NSString stringWithFormat:@"Installed ‘%@’ bundle and %ld dependencies.", bundle.name, bundles.count-1];
-
-		[self willChangeValueForKey:@"bundlesBeingInstalled"];
-		[_bundlesBeingInstalled removeObject:bundle];
-		[self didChangeValueForKey:@"bundlesBeingInstalled"];
-	}];
-}
-
-- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)paths completionHandler:(void(^)())callback
-{
-	id token = [[NSObject alloc] init]; // shows as busy
-	[self willChangeValueForKey:@"bundlesBeingInstalled"];
-	[_bundlesBeingInstalled addObject:token];
-	[self didChangeValueForKey:@"bundlesBeingInstalled"];
-
-	self.bundleInstallActivityText = @"Converting VS Code extensions…";
-	[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:paths completionHandler:^(NSUInteger installedCount){
-		self.bundleInstallActivityText = installedCount == 0 ? nil : (installedCount == 1 ? @"Installed one VS Code extension." : [NSString stringWithFormat:@"Installed %lu VS Code extensions.", installedCount]);
-
-		[self willChangeValueForKey:@"bundlesBeingInstalled"];
-		[_bundlesBeingInstalled removeObject:token];
-		[self didChangeValueForKey:@"bundlesBeingInstalled"];
-		callback();
-	}];
-}
-
-- (void)uninstallBundle:(Bundle*)bundle
-{
-	[BundlesManager.sharedInstance uninstallBundle:bundle];
-	self.bundleInstallActivityText = [NSString stringWithFormat:@"Uninstalled ‘%@’ bundle.", bundle.name];
-}
-@end
-
-@interface Bundle (BundlesInstallPreferences)
-@property (nonatomic) NSControlStateValue installedCellState;
-@end
-
-@implementation Bundle (BundlesInstallPreferences)
-+ (NSSet*)keyPathsForValuesAffectingInstalledCellState
-{
-	return [NSSet setWithObjects:@"installed", @"bundleInstallHelper.bundlesBeingInstalled", nil];
-}
-
-- (BundleInstallHelper*)bundleInstallHelper
-{
-	return BundleInstallHelper.sharedInstance;
-}
-
-- (NSControlStateValue)installedCellState
-{
-	return [self.bundleInstallHelper.bundlesBeingInstalled containsObject:self] ? NSControlStateValueMixed : (self.isInstalled ? NSControlStateValueOn : NSControlStateValueOff);
-}
-
-- (void)setInstalledCellState:(NSControlStateValue)newValue
-{
-	if(self.installedCellState == NSControlStateValueOff && newValue != NSControlStateValueOff)
-		[self.bundleInstallHelper installBundle:self];
-	else if(self.installedCellState == NSControlStateValueOn && newValue != NSControlStateValueOn)
-		[self.bundleInstallHelper uninstallBundle:self];
-}
-@end
-
-@interface BundlesPreferences () <NSTableViewDelegate>
-{
-	NSMutableSet*              _enabledCategories;
-	NSArrayController*         _arrayController;
-	OakScopeBarViewController* _scopeBar;
-	NSSearchField*             _searchField;
-	NSTableView*               _bundlesTableView;
-	NSObject*                  _source;
-}
-@property (nonatomic) NSUInteger selectedIndex;
 @end
 
 @implementation BundlesPreferences
@@ -173,369 +25,91 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 
 - (instancetype)initWithBundlesSource:(NSObject*)source
 {
-	if(self = [self initWithNibName:nil bundle:nil])
+	if(self = [super initWithNibName:nil bundle:nil])
 	{
 		_source = source;
 		self.identifier = kBundlesPreferencesIdentifier;
 		self.title      = @"Bundles";
 
-		_enabledCategories = [NSMutableSet set];
-		_selectedIndex     = NSNotFound;
+		_tabs = @[
+			[[NativeBundlesViewController alloc] initWithBundlesSource:source],
+			[[VSCodeExtensionsViewController alloc] initWithBundlesSource:source],
+		];
+		for(BundleListViewController* tab in _tabs)
+			[self addChildViewController:tab];
 
-		_scopeBar = [[OakScopeBarViewController alloc] init];
-		_scopeBar.allowsEmptySelection = YES;
-		_scopeBar.controlSize = NSControlSizeSmall;
+		NSUInteger index = [[_tabs valueForKey:@"title"] indexOfObject:[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsBundlesPreferencesTabKey] ?: @""];
+		_selectedTab = _tabs[index == NSNotFound ? 0 : index];
 	}
 	return self;
 }
 
-- (NSTableColumn*)columnWithIdentifier:(NSUserInterfaceItemIdentifier)identifier title:(NSString*)title editable:(BOOL)editable width:(CGFloat)width resizingMask:(NSTableColumnResizingOptions)resizingMask
-{
-	NSTableColumn* tableColumn = [[NSTableColumn alloc] initWithIdentifier:identifier];
-
-	tableColumn.title        = title;
-	tableColumn.editable     = editable;
-	tableColumn.width        = width;
-	tableColumn.resizingMask = resizingMask;
-
-	if(resizingMask == NSTableColumnNoResizing)
-	{
-		tableColumn.minWidth = width;
-		tableColumn.maxWidth = width;
-	}
-
-	return tableColumn;
-}
-
-- (void)updateCategories
-{
-	NSMutableSet* categories = [NSMutableSet set];
-	for(Bundle* bundle in [_source valueForKey:@"bundles"])
-	{
-		if(NSString* category = bundle.category)
-			[categories addObject:category];
-	}
-
-	NSArray* labels = [[categories allObjects] sortedArrayUsingSelector:@selector(localizedCompare:)];
-	if(![_scopeBar.labels isEqualToArray:labels])
-	{
-		self.selectedIndex = NSNotFound; // is an index into the old labels
-		_scopeBar.labels = labels;
-	}
-}
-
 - (void)loadView
 {
-	[self updateCategories];
+	_tabControl = [NSSegmentedControl segmentedControlWithLabels:[_tabs valueForKey:@"title"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(takeSelectedTabFrom:)];
+	_tabControl.accessibilityLabel = @"Kind of bundles";
+	for(NSUInteger i = 0; i < _tabs.count; ++i)
+		[_tabControl setImage:PluginKindImage(_tabs[i].kind) forSegment:i];
 
-	_searchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
-	_searchField.controlSize = NSControlSizeSmall;
-	_searchField.font        = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:NSControlSizeSmall]];
-	_searchField.action      = @selector(filterStringDidChange:);
-	[_searchField.cell setScrollable:YES];
-	[_searchField.cell setSendsSearchStringImmediately:YES];
+	_contentView = [[NSView alloc] initWithFrame:NSZeroRect];
 
-	_arrayController = [[NSArrayController alloc] init];
-	_arrayController.avoidsEmptySelection = NO;
-	_arrayController.sortDescriptors = @[
-		[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedCompare:)],
-		[NSSortDescriptor sortDescriptorWithKey:@"installed" ascending:YES],
-		[NSSortDescriptor sortDescriptorWithKey:@"downloadLastUpdated" ascending:YES],
-		[NSSortDescriptor sortDescriptorWithKey:@"textSummary" ascending:YES selector:@selector(localizedCompare:)]
-	];
-
-	NSTableColumn* installedTableColumn   = [self columnWithIdentifier:kTableColumnIdentifierInstalled   title:@""            editable:YES width:16  resizingMask:NSTableColumnNoResizing];
-	NSTableColumn* bundleTableColumn      = [self columnWithIdentifier:kTableColumnIdentifierBundleName  title:@"Bundle"      editable:NO  width:140 resizingMask:NSTableColumnUserResizingMask];
-	NSTableColumn* linkTableColumn        = [self columnWithIdentifier:kTableColumnIdentifierWebLink     title:@""            editable:NO  width:16  resizingMask:NSTableColumnNoResizing];
-	NSTableColumn* updatedTableColumn     = [self columnWithIdentifier:kTableColumnIdentifierUpdated     title:@"Updated"     editable:NO  width:90  resizingMask:NSTableColumnNoResizing];
-	NSTableColumn* descriptionTableColumn = [self columnWithIdentifier:kTableColumnIdentifierDescription title:@"Description" editable:NO  width:140 resizingMask:NSTableColumnAutoresizingMask];
-
-	NSButtonCell* installedCell = [[NSButtonCell alloc] init];
-	installedCell.buttonType       = NSButtonTypeSwitch;
-	installedCell.allowsMixedState = YES;
-	installedCell.controlSize      = NSControlSizeSmall;
-	installedCell.title            = @"";
-	installedTableColumn.dataCell = installedCell;
-
-	NSButtonCell* linkCell = [[NSButtonCell alloc] init];
-	linkCell.buttonType  = NSButtonTypeMomentaryChange;
-	linkCell.bezelStyle  = NSBezelStyleInline;
-	linkCell.bordered    = NO;
-	linkCell.controlSize = NSControlSizeSmall;
-	linkCell.title       = @"";
-	linkCell.action      = @selector(didClickBundleLink:);
-	linkCell.target      = self;
-	linkTableColumn.dataCell = linkCell;
-
-	NSDateFormatter* updatedFormatter = [[NSDateFormatter alloc] init];
-	updatedFormatter.dateStyle = NSDateFormatterMediumStyle;
-
-	NSTextFieldCell* updatedCell = [[NSTextFieldCell alloc] initTextCell:@""];
-	updatedCell.alignment = NSTextAlignmentRight;
-	updatedCell.formatter = updatedFormatter;
-	updatedTableColumn.dataCell = updatedCell;
-
-	_bundlesTableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
-	_bundlesTableView.allowsColumnReordering  = NO;
-	_bundlesTableView.columnAutoresizingStyle = NSTableViewLastColumnOnlyAutoresizingStyle;
-	_bundlesTableView.delegate                = self;
-
-	for(NSTableColumn* tableColumn in @[ installedTableColumn, bundleTableColumn, linkTableColumn, updatedTableColumn, descriptionTableColumn ])
-		[_bundlesTableView addTableColumn:tableColumn];
-	[_bundlesTableView setIndicatorImage:[NSImage imageNamed:@"NSAscendingSortIndicator"] inTableColumn:bundleTableColumn];
-
-	NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
-	scrollView.hasVerticalScroller   = YES;
-	scrollView.hasHorizontalScroller = NO;
-	scrollView.autohidesScrollers    = YES;
-	scrollView.borderType            = NSBezelBorder;
-	scrollView.documentView          = _bundlesTableView;
-
-	NSButton* updateBundlesCheckbox = [NSButton checkboxWithTitle:@"Check for and install updates automatically" target:nil action:nil];
-	NSButton* contextualMenusCheckbox = [NSButton checkboxWithTitle:@"Show menus for bundles relevant to the current project and file" target:nil action:nil];
-
-	NSButton* addExtensionButton = [NSButton buttonWithTitle:@"Add VS Code Extension…" target:self action:@selector(addVSCodeExtension:)];
-	addExtensionButton.toolTip = @"Install the grammars, language configurations, snippets and color themes of a VS Code extension";
-
-	NSTextField* statusTextField = [NSTextField labelWithString:@""];
-	statusTextField.textColor = NSColor.secondaryLabelColor;
-	statusTextField.font = [NSFont messageFontOfSize:NSFont.smallSystemFontSize];
-
-	NSProgressIndicator* progressIndicator = [[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
-	progressIndicator.controlSize          = NSControlSizeSmall;
-	progressIndicator.displayedWhenStopped = NO;
-	progressIndicator.style                = NSProgressIndicatorStyleSpinning;
-
-	NSVisualEffectView* footerView = [[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
-	footerView.blendingMode = NSVisualEffectBlendingModeWithinWindow;
-	footerView.material     = NSVisualEffectMaterialTitlebar;
-
-	NSDictionary* footerViews = @{
-		@"divider": OakCreateNSBoxSeparator(),
-		@"spinner": progressIndicator,
-		@"status":  statusTextField,
-	};
-	OakAddAutoLayoutViewsToSuperview(footerViews.allValues, footerView);
-	[footerView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[divider]|"                        options:0 metrics:nil views:footerViews]];
-	[footerView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[spinner]-(>=8)-[status]-(>=8)-|" options:NSLayoutFormatAlignAllCenterY metrics:nil views:footerViews]];
-	[footerView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|[divider(==1)]-4-[status]-4-|"     options:0 metrics:nil views:footerViews]];
-	[statusTextField.centerXAnchor constraintEqualToAnchor:footerView.centerXAnchor].active = YES;
-
-	NSDictionary* views = @{
-		@"scopeBar":      _scopeBar.view,
-		@"search":        _searchField,
-		@"scrollView":    scrollView,
-		@"updateBundles": updateBundlesCheckbox,
-		@"contextMenus":  contextualMenusCheckbox,
-		@"addExtension":  addExtensionButton,
-		@"footer":        footerView,
-	};
-
-	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 622, 454)];
+	NSDictionary* views = @{ @"tabs": _tabControl, @"content": _contentView };
+	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 720, 494)];
 	OakAddAutoLayoutViewsToSuperview(views.allValues, view);
-
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-8-[scopeBar]-(>=8)-[search(>=50,<=100,==100@250)]-8-|"        options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[scrollView(>=50)]-|"                                         options:0 metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[updateBundles]-(>=8)-[addExtension]-|"                       options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[contextMenus]-(>=8)-|"                                       options:0 metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[footer]|"                                                     options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-8-[search]-8-[scrollView(>=50)]-[updateBundles]-[contextMenus]-20-[footer]|" options:0 metrics:nil views:views]];
-
-	// ============
-	// = Bindings =
-	// ============
-
-	[_arrayController bind:NSContentBinding toObject:_source withKeyPath:@"bundles" options:nil];
-	[_scopeBar bind:NSValueBinding toObject:self withKeyPath:@"selectedIndex" options:nil];
-
-	[_bundlesTableView bind:NSContentBinding          toObject:_arrayController withKeyPath:@"arrangedObjects" options:nil];
-	[_bundlesTableView bind:NSSelectionIndexesBinding toObject:_arrayController withKeyPath:@"selectionIndexes" options:nil];
-
-	[installedTableColumn   bind:NSValueBinding toObject:_arrayController withKeyPath:@"arrangedObjects.installedCellState" options:nil];
-	[bundleTableColumn      bind:NSValueBinding toObject:_arrayController withKeyPath:@"arrangedObjects.name" options:nil];
-	[updatedTableColumn     bind:NSValueBinding toObject:_arrayController withKeyPath:@"arrangedObjects.downloadLastUpdated" options:nil];
-	[descriptionTableColumn bind:NSValueBinding toObject:_arrayController withKeyPath:@"arrangedObjects.textSummary" options:nil];
-
-	[updateBundlesCheckbox bind:NSValueBinding toObject:NSUserDefaultsController.sharedUserDefaultsController withKeyPath:@"values.disableBundleUpdates" options:@{ NSValueTransformerNameBindingOption: NSNegateBooleanTransformerName }];
-	[contextualMenusCheckbox bind:NSValueBinding toObject:NSUserDefaultsController.sharedUserDefaultsController withKeyPath:[@"values." stringByAppendingString:kUserDefaultsShowContextualBundleMenusKey] options:nil];
-
-	[progressIndicator bind:NSAnimateBinding toObject:BundleInstallHelper.sharedInstance withKeyPath:@"busy" options:nil];
-	[statusTextField   bind:NSValueBinding   toObject:BundleInstallHelper.sharedInstance withKeyPath:@"activityText" options:nil];
-
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[content]|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-12-[tabs]-4-[content]|" options:0 metrics:nil views:views]];
+	[_tabControl.centerXAnchor constraintEqualToAnchor:view.centerXAnchor].active = YES;
 	self.view = view;
+
+	[self showSelectedTab];
 }
 
-- (void)addVSCodeExtension:(id)sender
+- (void)showSelectedTab
 {
-	NSOpenPanel* panel = [NSOpenPanel openPanel];
-	panel.message                 = @"Choose VS Code extensions: .vsix files or folders of installed extensions.";
-	panel.prompt                  = @"Add";
-	panel.canChooseDirectories    = YES;
-	panel.allowsMultipleSelection = YES;
-	panel.allowedContentTypes     = @[ [UTType typeWithFilenameExtension:@"vsix"], UTTypeFolder ];
+	_tabControl.selectedSegment = [_tabs indexOfObject:_selectedTab];
+	for(NSView* view in [_contentView.subviews copy])
+		[view removeFromSuperview];
 
-	NSURL* extensionsURL = [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@".vscode/extensions"] isDirectory:YES];
-	if([extensionsURL checkResourceIsReachableAndReturnError:nil])
-		panel.directoryURL = extensionsURL;
-
-	[panel beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
-		if(response != NSModalResponseOK)
-			return;
-
-		[panel orderOut:self];
-		[BundleInstallHelper.sharedInstance installVSCodeExtensionsAtPaths:[panel.URLs valueForKey:@"path"] completionHandler:^{
-			[self updateCategories];
-		}];
-	}];
+	NSDictionary* views = @{ @"list": _selectedTab.view };
+	OakAddAutoLayoutViewsToSuperview(views.allValues, _contentView);
+	[_contentView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[list]|" options:0 metrics:nil views:views]];
+	[_contentView addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|[list]|" options:0 metrics:nil views:views]];
+	[self.view.window recalculateKeyViewLoop];
 }
 
-- (void)viewWillAppear
+- (void)setSelectedTab:(BundleListViewController*)tab
 {
-	BundleInstallHelper.sharedInstance.bundleInstallActivityText = nil;
+	[NSUserDefaults.standardUserDefaults setObject:tab.title forKey:kUserDefaultsBundlesPreferencesTabKey];
+	if(_selectedTab == tab)
+		return;
+	_selectedTab = tab;
+	if(self.isViewLoaded)
+		[self showSelectedTab];
 }
 
-- (void)viewDidAppear
+- (IBAction)takeSelectedTabFrom:(NSSegmentedControl*)sender
 {
-	[self scrollToSelection];
-	NSResponder* firstResponder = self.view.window.firstResponder;
-	if(!firstResponder || firstResponder == self.view.window || ([firstResponder isKindOfClass:[NSView class]] && [(NSView*)firstResponder isDescendantOf:self.view]))
-		[self.view.window makeFirstResponder:_bundlesTableView];
+	self.selectedTab = _tabs[sender.selectedSegment];
 }
-
-- (void)setSelectedIndex:(NSUInteger)newSelectedIndex
-{
-	_selectedIndex = newSelectedIndex;
-	[_enabledCategories removeAllObjects];
-	if(_selectedIndex < _scopeBar.labels.count)
-		[_enabledCategories addObject:_scopeBar.labels[_selectedIndex]];
-	[self filterStringDidChange:self];
-}
-
-- (NSTableView*)tableView              { return _bundlesTableView; }
-- (NSSearchField*)searchField          { return _searchField; }
-- (NSArray<Bundle*>*)selectedBundles   { return _arrayController.selectedObjects; }
 
 - (BOOL)revealItem:(NSString*)identifier
 {
-	(void)self.view; // loads it
 	NSUUID* uuid = [[NSUUID alloc] initWithUUIDString:identifier];
-	Bundle* bundle;
-	for(Bundle* candidate in [_source valueForKey:@"bundles"])
+	for(Bundle* bundle in [_source valueForKey:@"bundles"])
 	{
-		if([candidate.identifier isEqual:uuid])
-			bundle = candidate;
-	}
-	if(!bundle)
-		return NO;
+		if(![bundle.identifier isEqual:uuid])
+			continue;
 
-	[self updateCategories];
-	if(_searchField.stringValue.length && ![bundle.name localizedStandardContainsString:_searchField.stringValue])
-		_searchField.stringValue = @"";
-
-	// Extensions are found in their category, for others a category is not imposed
-	NSUInteger index = bundle.category ? [_scopeBar.labels indexOfObject:bundle.category] : NSNotFound;
-	if([bundle.category isEqualToString:kBundleCategoryVSCode] || _enabledCategories.count)
-			self.selectedIndex = index;
-	else	[self filterStringDidChange:self];
-
-	[_arrayController setSelectedObjects:@[ bundle ]];
-	[self scrollToSelection];
-	return YES;
-}
-
-- (void)scrollToSelection
-{
-	[self.view layoutSubtreeIfNeeded];
-	if(_bundlesTableView.selectedRow != -1)
-		[_bundlesTableView scrollRowToVisible:_bundlesTableView.selectedRow];
-}
-
-- (void)filterStringDidChange:(id)sender
-{
-	NSMutableArray* predicates = [NSMutableArray array];
-	if(OakNotEmptyString(_searchField.stringValue))
-		[predicates addObject:[NSPredicate predicateWithFormat:@"name CONTAINS[cd] %@", _searchField.stringValue]];
-	if(_enabledCategories.count)
-		[predicates addObject:[NSPredicate predicateWithFormat:@"category IN %@", _enabledCategories]];
-	_arrayController.filterPredicate = [NSCompoundPredicate andPredicateWithSubpredicates:predicates];
-	[_arrayController rearrangeObjects];
-}
-
-// ========================
-// = NSTableView Delegate =
-// ========================
-
-- (void)tableView:(NSTableView*)aTableView didClickTableColumn:(NSTableColumn*)aTableColumn
-{
-	NSDictionary* map = @{
-		kTableColumnIdentifierInstalled:   @"installed",
-		kTableColumnIdentifierBundleName:  @"name",
-		kTableColumnIdentifierUpdated:     @"downloadLastUpdated",
-		kTableColumnIdentifierDescription: @"textSummary"
-	};
-
-	NSString* key = map[aTableColumn.identifier];
-	if(!key)
-		return;
-
-	NSMutableArray* descriptors = [_arrayController.sortDescriptors mutableCopy];
-
-	NSInteger i = 0;
-	while(i < descriptors.count && ![_arrayController.sortDescriptors[i].key isEqualToString:key])
-		++i;
-
-	if(i == descriptors.count)
-		return;
-
-	NSSortDescriptor* descriptor = descriptors[i];
-	descriptor = i == 0 || !descriptor.ascending ? [descriptor reversedSortDescriptor] : descriptor;
-	[descriptors removeObjectAtIndex:i];
-	[descriptors insertObject:descriptor atIndex:0];
-
-	_arrayController.sortDescriptors = descriptors;
-
-	for(NSTableColumn* tableColumn in [_bundlesTableView tableColumns])
-		[aTableView setIndicatorImage:nil inTableColumn:tableColumn];
-	[aTableView setIndicatorImage:[NSImage imageNamed:(descriptor.ascending ? @"NSAscendingSortIndicator" : @"NSDescendingSortIndicator")] inTableColumn:aTableColumn];
-}
-
-- (void)tableView:(NSTableView*)aTableView willDisplayCell:(id)aCell forTableColumn:(NSTableColumn*)aTableColumn row:(NSInteger)rowIndex
-{
-	if([aTableColumn.identifier isEqualToString:kTableColumnIdentifierWebLink])
-	{
-		Bundle* bundle = _arrayController.arrangedObjects[rowIndex];
-		BOOL enabled = bundle.htmlURL ? YES : NO;
-		[aCell setEnabled:enabled];
-		[aCell setImage:enabled ? [NSImage imageNamed:@"NSFollowLinkFreestandingTemplate"] : nil];
-	}
-	else if([aTableColumn.identifier isEqualToString:kTableColumnIdentifierInstalled])
-	{
-		Bundle* bundle = _arrayController.arrangedObjects[rowIndex];
-		[aCell setEnabled:!bundle.isMandatory || !bundle.isInstalled];
-	}
-}
-
-- (BOOL)tableView:(NSTableView*)aTableView shouldEditTableColumn:(NSTableColumn*)aTableColumn row:(NSInteger)rowIndex
-{
-	if([aTableColumn.identifier isEqualToString:kTableColumnIdentifierInstalled])
-	{
-		Bundle* bundle = _arrayController.arrangedObjects[rowIndex];
-		return bundle.installedCellState != NSControlStateValueMixed;
+		for(BundleListViewController* tab in _tabs)
+		{
+			if([tab listsBundle:bundle])
+			{
+				self.selectedTab = tab;
+				[tab revealBundle:bundle];
+				return YES;
+			}
+		}
 	}
 	return NO;
-}
-
-- (BOOL)tableView:(NSTableView*)aTableView shouldSelectRow:(NSInteger)rowIndex
-{
-	NSInteger clickedColumn = aTableView.clickedColumn;
-	return clickedColumn != [aTableView columnWithIdentifier:kTableColumnIdentifierInstalled] && clickedColumn != [aTableView columnWithIdentifier:kTableColumnIdentifierWebLink];
-}
-
-- (void)didClickBundleLink:(NSTableView*)aTableView
-{
-	NSInteger rowIndex = aTableView.clickedRow;
-	Bundle* bundle = _arrayController.arrangedObjects[rowIndex];
-	if(bundle.htmlURL)
-		[NSWorkspace.sharedWorkspace openURL:bundle.htmlURL];
 }
 @end

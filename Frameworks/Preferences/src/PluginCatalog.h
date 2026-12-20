@@ -1,11 +1,13 @@
 #import <Foundation/Foundation.h>
 #import <bundles/bundles.h>
+#import "PluginKind.h"
 
 @class SettingsLink;
 @class VSCodeLanguageServer;
 
 // Where a plugin comes from.
 @interface PluginOrigin : NSObject
+@property (nonatomic, readonly) PluginKind kind;
 @property (nonatomic, readonly) NSString* text;       // e.g. ‘VS Code extension ms-python.python 1.2’
 @property (nonatomic, readonly) NSString* qualifier;  // to tell plugins of the same name apart, e.g. ‘ms-python.python’
 @property (nonatomic, readonly) NSString* extensionIdentifier; // nil unless a VS Code extension

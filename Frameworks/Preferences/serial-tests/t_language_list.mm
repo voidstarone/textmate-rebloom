@@ -1,6 +1,6 @@
 #import "support.h"
 
-static NSArray<NSString*>* const kStoredKeys = @[ kUserDefaultsLanguageChoicesKey, kUserDefaultsLSPLanguagesKey, kUserDefaultsLanguageParsersUsedKey ];
+static NSArray<NSString*>* const kStoredKeys = @[ kUserDefaultsLanguageChoicesKey, kUserDefaultsLSPLanguagesKey, kUserDefaultsLanguageParsersUsedKey, kUserDefaultsBundlesPreferencesTabKey ];
 
 static void WithCleanSettings (void(^block)())
 {
@@ -290,7 +290,7 @@ static NSButton* ButtonInRow (NSOutlineView* outlineView, NSString* title)
 	for(NSInteger row = 0; row < outlineView.numberOfRows; ++row)
 	{
 		NSButton* button = [outlineView viewAtColumn:0 row:row makeIfNecessary:YES].subviews.firstObject;
-		if([button isKindOfClass:NSButton.class] && [button.title hasPrefix:title])
+		if([button isKindOfClass:NSButton.class] && [button.accessibilityLabel hasPrefix:title])
 			return button;
 	}
 	return nil;
@@ -370,7 +370,7 @@ void test_language_list_origins_and_links ()
 		f.commit();
 
 		ListBundle(native, @"Languages");
-		ListBundle(converted, kBundleCategoryVSCode);
+		ListBundle(converted, nil);
 		ListBundle(edited, @"Languages");
 		ListBundle(unlisted, @"Languages", NO); // can be installed, but the one in use is another copy
 		ListBundle(own, @"Languages");
@@ -400,7 +400,7 @@ void test_language_list_origins_and_links ()
 		OAK_ASSERT([plugins[1].children[1].note hasPrefix:@"Python (ms-python.python)"]);
 
 		OAK_ASSERT_EQ(Target(plugins[0].link), "Show in Bundles|Bundles|" + to_s(native->uuid()));
-		OAK_ASSERT_EQ(Target(plugins[1].link), "Show in Bundles|Bundles|" + to_s(converted->uuid()));
+		OAK_ASSERT_EQ(Target(plugins[1].link), "Show in Extensions|Bundles|" + to_s(converted->uuid()));
 		OAK_ASSERT_EQ(Target(plugins[2].link), "Show in Bundles|Bundles|" + to_s(edited->uuid()));
 		OAK_ASSERT_EQ(Target(plugins[3].link), "Open in Bundle Editor|editor|" + to_s(own->uuid()));
 		OAK_ASSERT_EQ(Target(plugins[4].link), "Open in Bundle Editor|editor|" + to_s(unlisted->uuid()));
@@ -430,32 +430,127 @@ void test_parsers_of_same_named_bundles_are_told_apart ()
 	});
 }
 
+void test_bundles_page_tabs ()
+{
+	WithCleanSettings(^{
+		fixture_t f;
+		Bundle* native     = ListBundle(f.bundle("Python"), @"Languages");
+		Bundle* available  = ListBundle(f.bundle("Ruby"), @"Other", NO);
+		Bundle* microsoft  = ListBundle(f.bundle("Python", "ms-python.python"), nil);
+		Bundle* example    = ListBundle(f.bundle("Python", "example.other"), nil);
+
+		BundlesPreferences* page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		(void)page.view;
+		OAK_ASSERT_EQ(page.tabs.count, 2);
+		NativeBundlesViewController* bundles       = (id)page.tabs[0];
+		VSCodeExtensionsViewController* extensions = (id)page.tabs[1];
+		(void)extensions.view;
+
+		OAK_ASSERT(page.selectedTab == bundles);
+		OAK_ASSERT_EQ(to_s([page.tabControl labelForSegment:0]), "Bundles");
+		OAK_ASSERT_EQ(to_s([page.tabControl labelForSegment:1]), "VS Code Extensions");
+		OAK_ASSERT(([[NSSet setWithArray:bundles.arrangedBundles] isEqual:[NSSet setWithObjects:native, available, nil]]));
+		OAK_ASSERT(([bundles.categories isEqual:@[ @"Languages", @"Other" ]]));
+		OAK_ASSERT(([[NSSet setWithArray:extensions.arrangedBundles] isEqual:[NSSet setWithObjects:microsoft, example, nil]]));
+		OAK_ASSERT(([[extensions.tableView.tableColumns valueForKey:@"identifier"] isEqual:@[ kBundleColumnInstalled, @"name", @"extensionIdentifier", @"extensionVersion", @"textSummary" ]]));
+
+		// By name and identifier
+		extensions.searchField.stringValue = @"MS-Py";
+		[extensions.searchField sendAction:extensions.searchField.action to:extensions.searchField.target];
+		OAK_ASSERT([extensions.arrangedBundles isEqual:@[ microsoft ]]);
+		OAK_ASSERT(extensions.emptyMessage == nil);
+		extensions.searchField.stringValue = @"nothing";
+		[extensions.searchField sendAction:extensions.searchField.action to:extensions.searchField.target];
+		OAK_ASSERT_EQ(to_s(extensions.emptyMessage), "No Extensions Match “nothing”");
+		extensions.searchField.stringValue = @"";
+		[extensions.searchField sendAction:extensions.searchField.action to:extensions.searchField.target];
+
+		// One added while the page is shown, and all removed
+		Bundle* added = ListBundle(f.bundle("Zig", "ziglang.vscode-zig"), nil);
+		OAK_ASSERT([extensions.arrangedBundles.lastObject isEqual:added]);
+		OAK_ASSERT_EQ(bundles.arrangedBundles.count, 2);
+		[BundlesSource() setValue:@[ native ] forKey:@"bundles"];
+		OAK_ASSERT_EQ(to_s(extensions.emptyMessage), "No VS Code Extensions");
+	});
+}
+
+void test_bundles_page_remembers_the_tab ()
+{
+	WithCleanSettings(^{
+		BundlesPreferences* page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		(void)page.view;
+		page.tabControl.selectedSegment = 1;
+		[page.tabControl sendAction:page.tabControl.action to:page.tabControl.target];
+		OAK_ASSERT(page.selectedTab == page.tabs[1]);
+		OAK_ASSERT([page.selectedTab.view isDescendantOf:page.view]);
+
+		page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		(void)page.view;
+		OAK_ASSERT(page.selectedTab == page.tabs[1]);
+		OAK_ASSERT_EQ(page.tabControl.selectedSegment, 1);
+	});
+}
+
 void test_bundles_page_reveals_a_hidden_bundle ()
 {
 	WithCleanSettings(^{
 		fixture_t f;
-		auto native    = f.bundle("Python");
-		auto converted = f.bundle("Python", "ms-python.python");
-		Bundle* first  = ListBundle(native, @"Languages");
-		Bundle* second = ListBundle(converted, kBundleCategoryVSCode);
+		Bundle* first  = ListBundle(f.bundle("Python"), @"Languages");
+		Bundle* second = ListBundle(f.bundle("Python", "ms-python.python"), nil);
+		ListBundle(f.bundle("Python", "example.other"), nil);
 		for(int i = 0; i < 100; ++i)
 			ListBundle(f.bundle("Bundle " + std::to_string(i)), @"Other");
 
 		BundlesPreferences* page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
 		OAK_ASSERT([page revealItem:second.identifier.UUIDString]); // before it was shown
-		OAK_ASSERT([page.selectedBundles isEqual:@[ second ]]);
-		OAK_ASSERT_EQ(page.tableView.numberOfRows, 1); // those of VS Code
-		OAK_ASSERT_EQ(page.tableView.selectedRow, 0);
+		OAK_ASSERT(page.selectedTab == page.tabs[1]);
+		OAK_ASSERT([page.selectedTab.selectedBundles isEqual:@[ second ]]);
 
-		page.searchField.stringValue = @"bundle 9";
+		NativeBundlesViewController* bundles = (id)page.tabs[0];
+		(void)bundles.view;
+		bundles.searchField.stringValue = @"bundle 9";
+		bundles.selectedCategory = @"Other";
 		OAK_ASSERT([page revealItem:first.identifier.UUIDString]);
-		OAK_ASSERT([page.selectedBundles isEqual:@[ first ]]);
-		OAK_ASSERT_EQ(page.searchField.stringValue.length, 0);
+		OAK_ASSERT(page.selectedTab == bundles);
+		OAK_ASSERT_EQ(page.tabControl.selectedSegment, 0);
+		OAK_ASSERT([bundles.selectedBundles isEqual:@[ first ]]);
+		OAK_ASSERT_EQ(bundles.searchField.stringValue.length, 0);
+		OAK_ASSERT_EQ(to_s(bundles.selectedCategory), "Languages");
 
+		page.tabs[1].searchField.stringValue = @"example";
 		OAK_ASSERT([page revealItem:second.identifier.UUIDString]);
-		OAK_ASSERT([page.selectedBundles isEqual:@[ second ]]);
+		OAK_ASSERT([page.selectedTab.selectedBundles isEqual:@[ second ]]);
 		OAK_ASSERT(![page revealItem:NSUUID.UUID.UUIDString]);
-		OAK_ASSERT([page.selectedBundles isEqual:@[ second ]]);
+		OAK_ASSERT(page.selectedTab == page.tabs[1]);
+	});
+}
+
+void test_language_list_icons ()
+{
+	WithCleanSettings(^{
+		fixture_t f;
+		f.bundle("Native");
+		f.grammar("Python", "source.python");
+		f.bundle("Converted", "test.python");
+		f.snippets(1, "source.python");
+		f.commit();
+		LSPLanguageRegistry.sharedInstance.extensionServers = @[ [VSCodeLanguageServer serverForExtension:@"ms-python.vscode-pylance" name:@"Pylance" folder:nil] ];
+
+		LanguagesPreferences* page = [[LanguagesPreferences alloc] initWithLanguageList:List()];
+		[page.view layoutSubtreeIfNeeded];
+		[page.outlineView expandItem:[page.outlineView itemAtRow:0]];
+
+		NSMutableArray* icons = [NSMutableArray array];
+		NSMutableSet* images  = [NSMutableSet set];
+		for(NSInteger row = 1; row < page.outlineView.numberOfRows; ++row)
+		{
+			NSTableCellView* cell = [page.outlineView viewAtColumn:0 row:row makeIfNecessary:YES];
+			OAK_ASSERT([cell.imageView.toolTip isEqualToString:cell.imageView.accessibilityLabel]);
+			[icons addObject:[NSString stringWithFormat:@"%@: %@", cell.textField.stringValue, cell.imageView.toolTip]];
+			[images addObject:cell.imageView.image.TIFFRepresentation];
+		}
+		OAK_ASSERT_EQ(to_s([icons componentsJoinedByString:@", "]), "Native: TextMate bundle, Converted: VS Code extension, Pylance: VS Code extension, Language server: Language server");
+		OAK_ASSERT_EQ(images.count, 3);
 	});
 }
 

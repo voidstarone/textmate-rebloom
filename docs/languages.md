@@ -15,14 +15,14 @@ The search field finds languages by name, scope, file type, or the bundle with t
 
 ## Where things come from
 
-**Origin** says what a plugin is:
+The icon before a plugin's name tells what it is: a puzzle piece for a TextMate bundle, a box for a VS Code extension, and a server for a language server that is part of neither. **Origin** says more:
 
 | Origin | Link |
 |---|---|
-| TextMate bundle | **Show in Bundles**, or **Open in Bundle Editor** if it was not installed from Settings → Bundles |
+| TextMate bundle | **Show in Bundles**, or **Open in Bundle Editor** if it was not installed from **Settings → Bundles** |
 | TextMate bundle, edited by you (with changes made in the Bundle Editor) | the same |
 | TextMate bundle, added by you (only in your own bundles folder) | **Open in Bundle Editor** |
-| VS Code extension, with its publisher, name and version | **Show in Bundles** |
+| VS Code extension, with its identifier (`publisher.name`) and version | **Show in Extensions**, the **VS Code Extensions** tab of Settings → Bundles |
 | Language server: the built-in default, your own command, or the extension it is from | **Server Options** |
 
 The link opens the place where it is managed, with it selected. It is also in the context menu, and Return follows it for the selected row. For the parts of a plugin, these lead to the plugin. The tooltip of a part names its plugin, and that of a plugin its folder.

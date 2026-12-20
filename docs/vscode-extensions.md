@@ -1,6 +1,6 @@
 # VS Code extensions
 
-TextMate can install the declarative parts of a VS Code extension as a bundle. In **Settings → Bundles**, click **Add VS Code Extension…** and choose `.vsix` files, or folders of unpacked extensions such as those in `~/.vscode/extensions` (where the panel opens). Several can be chosen at once. Opening a `.vsix` file in TextMate, or dropping it on the icon, does the same.
+TextMate can install the declarative parts of a VS Code extension as a bundle. In **Settings → Bundles**, select the **VS Code Extensions** tab, click **Add VS Code Extension…** and choose `.vsix` files, or folders of unpacked extensions such as those in `~/.vscode/extensions` (where the panel opens). Several can be chosen at once. Opening a `.vsix` file in TextMate, or dropping it on the icon, does the same, and shows it on that tab.
 
 Before anything is installed, a summary lists what each extension adds, and what in it is not supported.
 
@@ -51,6 +51,6 @@ Extensions added with an earlier version of TextMate lack their language configu
 
 ## Updating and removing
 
-Installing an extension again replaces its bundle. Extensions are not updated automatically. They are listed under **VS Code** in Settings → Bundles; clear the checkbox to remove one.
+Installing an extension again replaces its bundle. Extensions are not updated automatically. They are listed on the **VS Code Extensions** tab of Settings → Bundles with their identifier (`publisher.name`) and version, and can be searched by name or identifier. Clear the checkbox to remove one.
 
 The bundles are in `~/Library/Application Support/TextMate/Pristine Copy/Bundles`, named after the extension (`publisher.name.tmbundle`). Changes made in the Bundle Editor are stored separately and are kept when the extension is installed again.

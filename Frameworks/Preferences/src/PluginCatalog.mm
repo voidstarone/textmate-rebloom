@@ -8,6 +8,7 @@
 #import <ns/ns.h>
 
 @interface PluginOrigin ()
+@property (nonatomic, readwrite) PluginKind kind;
 @property (nonatomic, readwrite) NSString* text;
 @property (nonatomic, readwrite) NSString* qualifier;
 @property (nonatomic, readwrite) NSString* extensionIdentifier;
@@ -21,17 +22,18 @@
 static PluginOrigin* OriginOfExtension (NSString* identifier, NSString* version)
 {
 	PluginOrigin* res = [[PluginOrigin alloc] init];
+	res.kind = PluginKindVSCodeExtension;
 	res.extensionIdentifier = identifier;
 	res.qualifier = identifier;
-	res.text      = [@"VS Code extension " stringByAppendingString:identifier];
+	res.text      = [NSString stringWithFormat:@"%@ %@", PluginKindName(res.kind), identifier];
 	if(version.length)
 		res.text = [res.text stringByAppendingFormat:@" %@", version];
 	return res;
 }
 
-static SettingsLink* LinkToBundlesPage (NSUUID* identifier)
+static SettingsLink* LinkToBundlesPage (Bundle* bundle)
 {
-	return [SettingsLink linkToItem:identifier.UUIDString inPane:kBundlesPreferencesIdentifier title:@"Show in Bundles"];
+	return [SettingsLink linkToItem:bundle.identifier.UUIDString inPane:kBundlesPreferencesIdentifier title:bundle.extensionIdentifier ? @"Show in Extensions" : @"Show in Bundles"];
 }
 
 static NSString* StringForKey (plist::dictionary_t const& plist, NSString* key)
@@ -85,10 +87,14 @@ static NSString* StringForKey (plist::dictionary_t const& plist, NSString* key)
 	Bundle* installed   = isOwn ? nil : _installed[identifier]; // one's own takes the place of an installed one
 
 	PluginOrigin* res;
-	if(!installed || [installed.category isEqualToString:kBundleCategoryVSCode]) // otherwise don't read its file
+	if(installed.extensionIdentifier)
+	{
+		res = OriginOfExtension(installed.extensionIdentifier, installed.extensionVersion);
+	}
+	else if(!installed) // has to read its file
 	{
 		if(NSString* extension = StringForKey(bundle->plist(), kVSCodeExtensionIdentifierKey))
-			res = OriginOfExtension(extension, StringForKey(bundle->plist(), @"version"));
+			res = OriginOfExtension(extension, StringForKey(bundle->plist(), kVSCodeExtensionVersionKey));
 	}
 
 	if(!res)
@@ -102,7 +108,7 @@ static NSString* StringForKey (plist::dictionary_t const& plist, NSString* key)
 
 	if(!bundle->paths().empty())
 		res.path = to_ns(path::with_tilde(path::parent(bundle->paths().back())));
-	res.link = installed ? LinkToBundlesPage(identifier) : [SettingsLink linkToBundleEditorWithItem:identifier.UUIDString title:@"Open in Bundle Editor"];
+	res.link = installed ? LinkToBundlesPage(installed) : [SettingsLink linkToBundleEditorWithItem:identifier.UUIDString title:@"Open in Bundle Editor"];
 	return res;
 }
 
@@ -111,11 +117,11 @@ static NSString* StringForKey (plist::dictionary_t const& plist, NSString* key)
 	PluginOrigin* res = OriginOfExtension(server.extensionIdentifier, nil);
 	for(Bundle* bundle in _installed.allValues)
 	{
-		// The bundle is named after the extension
-		if([bundle.category isEqualToString:kBundleCategoryVSCode] && [bundle.path.lastPathComponent.stringByDeletingPathExtension isEqualToString:server.extensionIdentifier])
+		if([bundle.extensionIdentifier isEqualToString:server.extensionIdentifier])
 		{
+			res = OriginOfExtension(bundle.extensionIdentifier, bundle.extensionVersion);
 			res.path = bundle.path.stringByAbbreviatingWithTildeInPath;
-			res.link = LinkToBundlesPage(bundle.identifier);
+			res.link = LinkToBundlesPage(bundle);
 		}
 	}
 	return res;

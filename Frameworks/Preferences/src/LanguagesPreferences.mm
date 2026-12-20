@@ -13,6 +13,7 @@ static NSUserInterfaceItemIdentifier const kColumnDetail = @"detail";
 static NSUserInterfaceItemIdentifier const kColumnLink   = @"link";
 static NSUserInterfaceItemIdentifier const kSwitchCell   = @"switch";
 static NSUserInterfaceItemIdentifier const kRadioCell    = @"radio";
+static NSUserInterfaceItemIdentifier const kPluginCell   = @"plugin";
 
 static NSString* const kHint = @"Space switches the selected row, Return opens where it is managed. A language has one parser and one language server: turning one on turns off the others, and clicking the one in use turns it off.";
 
@@ -400,6 +401,65 @@ static NSString* const kHint = @"Space switches the selected row, Return opens w
 	return cell;
 }
 
+// A checkbox, the icon for where the plugin is from, and its name
+- (NSTableCellView*)pluginCellForNode:(LanguageNode*)node
+{
+	NSTableCellView* cell = [_outlineView makeViewWithIdentifier:kPluginCell owner:self];
+	if(!cell)
+	{
+		cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+		cell.identifier = kPluginCell;
+
+		NSButton* button = [NSButton checkboxWithTitle:@"" target:self action:@selector(takeStateFrom:)];
+		button.imagePosition         = NSImageOnly;
+		button.refusesFirstResponder = YES; // the outline view has the keyboard focus
+
+		NSImageView* imageView = [NSImageView imageViewWithImage:PluginKindImage(node.pluginKind)];
+		imageView.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightMedium];
+		cell.imageView = imageView;
+
+		NSTextField* label = [NSTextField labelWithString:@""];
+		label.lineBreakMode        = NSLineBreakByTruncatingTail;
+		label.accessibilityElement = NO; // the checkbox has it
+		// Switches, as clicking the title of other checkboxes does
+		[label addGestureRecognizer:[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(didClickPluginName:)]];
+		cell.textField = label;
+
+		OakAddAutoLayoutViewsToSuperview(@[ button, imageView, label ], cell);
+		[NSLayoutConstraint activateConstraints:@[
+			[button.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:2],
+			[imageView.leadingAnchor constraintEqualToAnchor:button.trailingAnchor constant:5],
+			[imageView.widthAnchor constraintEqualToConstant:18],
+			[label.leadingAnchor constraintEqualToAnchor:imageView.trailingAnchor constant:3],
+			[label.trailingAnchor constraintLessThanOrEqualToAnchor:cell.trailingAnchor constant:-2],
+			[button.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+			[imageView.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+			[label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+		]];
+	}
+
+	[self updateButton:cell.subviews.firstObject forNode:node];
+	cell.imageView.image              = PluginKindImage(node.pluginKind);
+	cell.imageView.toolTip            = PluginKindName(node.pluginKind);
+	cell.imageView.accessibilityLabel = PluginKindName(node.pluginKind);
+	cell.textField.stringValue        = node.title;
+	return cell;
+}
+
+- (void)didClickPluginName:(NSGestureRecognizer*)recognizer
+{
+	[self takeStateFrom:recognizer.view];
+}
+
+- (void)updateButton:(NSButton*)button forNode:(LanguageNode*)node
+{
+	button.allowsMixedState   = node.state == NSControlStateValueMixed;
+	button.state              = node.state;
+	button.enabled            = node.isSwitchable;
+	button.accessibilityLabel = node.fullTitle;
+	button.accessibilityHelp  = node.note;
+}
+
 - (NSTableCellView*)buttonCellForNode:(LanguageNode*)node
 {
 	NSUserInterfaceItemIdentifier identifier = node.isExclusive ? kRadioCell : kSwitchCell;
@@ -421,12 +481,8 @@ static NSString* const kHint = @"Space switches the selected row, Return opens w
 	}
 
 	NSButton* button = cell.subviews.firstObject;
-	button.title             = node.title;
-	button.allowsMixedState  = node.state == NSControlStateValueMixed;
-	button.state             = node.state;
-	button.enabled           = node.isSwitchable;
-	button.accessibilityLabel = node.fullTitle;
-	button.accessibilityHelp  = node.note;
+	button.title = node.title;
+	[self updateButton:button forNode:node];
 	return cell;
 }
 
@@ -479,7 +535,7 @@ static NSString* const kHint = @"Space switches the selected row, Return opens w
 	}
 	else
 	{
-		cell = [self buttonCellForNode:node];
+		cell = node.kind == LanguageNodeKindPlugin ? [self pluginCellForNode:node] : [self buttonCellForNode:node];
 	}
 	cell.toolTip = node.note ?: node.detail;
 	return cell;

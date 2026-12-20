@@ -20,6 +20,7 @@
 }
 @property (nonatomic, readwrite) NSString* identifier;
 @property (nonatomic, readwrite) LanguageNodeKind kind;
+@property (nonatomic, readwrite) PluginKind pluginKind;
 @property (nonatomic, readwrite) NSString* title;
 @property (nonatomic, readwrite) NSString* detail;
 @property (nonatomic, readwrite) NSString* note;
@@ -290,6 +291,7 @@ static BOOL IsListed (bundles::language_t const& language)
 
 - (void)setOrigin:(PluginOrigin*)origin ofPlugin:(LanguageNode*)node
 {
+	node.pluginKind = origin.kind;
 	node.detail    = origin.text;
 	node.link      = origin.link;
 	node.fullTitle = [NSString stringWithFormat:@"%@ (%@)", node.title, origin.qualifier];
@@ -414,6 +416,7 @@ static BOOL IsListed (bundles::language_t const& language)
 		plugin.note      = plugin.detail;
 		plugin.fullTitle = [NSString stringWithFormat:@"Language server (%@)", serverLanguage.hasOwnCommand ? @"your own command" : @"built-in default"];
 		plugin.link      = serverLink;
+		plugin.pluginKind = PluginKindLanguageServer;
 		[plugins addObject:plugin];
 		add(plugin, nil, command);
 	}

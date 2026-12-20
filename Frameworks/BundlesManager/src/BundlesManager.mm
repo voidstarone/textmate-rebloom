@@ -162,7 +162,7 @@ static NSString* SafeBasename (NSString* name)
 	InstallBundleItems(somePaths);
 }
 
-- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths completionHandler:(void(^)(NSUInteger installedCount))callback
+- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
 {
 	InstallVSCodeExtensions(somePaths, VSCodeBundlesDirectory(), ^(NSArray<NSString*>* installedPaths){
 		if(installedPaths.count)
@@ -172,7 +172,7 @@ static NSString* SafeBasename (NSString* name)
 				[self reloadPath:path recursive:YES];
 			self.bundles = [self bundlesByLoadingIndex];
 		}
-		callback(installedPaths.count);
+		callback([self.bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"path IN %@", installedPaths]]);
 	});
 }
 
@@ -720,14 +720,16 @@ namespace
 		{
 			NSString* bundlePath = [vscodeBundlesDir stringByAppendingPathComponent:to_ns(entry->d_name)];
 			NSDictionary* info   = [NSDictionary dictionaryWithContentsOfFile:[bundlePath stringByAppendingPathComponent:@"info.plist"]];
-			NSUUID* identifier   = info[kBundleInfoVSCodeExtensionKey] && info[@"uuid"] ? [[NSUUID alloc] initWithUUIDString:info[@"uuid"]] : nil;
+			NSDictionary* origin = info[kBundleInfoVSCodeExtensionKey];
+			NSUUID* identifier   = origin[kVSCodeExtensionIdentifierKey] && info[@"uuid"] ? [[NSUUID alloc] initWithUUIDString:info[@"uuid"]] : nil;
 			if(!identifier)
 				continue;
 
 			Bundle* bundle = cache[identifier] ?: [[Bundle alloc] initWithIdentifier:identifier];
 			bundle.installed   = YES;
 			bundle.path        = bundlePath;
-			bundle.category    = kBundleCategoryVSCode;
+			bundle.extensionIdentifier = origin[kVSCodeExtensionIdentifierKey];
+			bundle.extensionVersion    = origin[kVSCodeExtensionVersionKey];
 			bundle.name        = info[@"name"];
 			bundle.contactName = info[@"contactName"];
 			bundle.summary     = info[@"description"];

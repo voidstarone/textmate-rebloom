@@ -5,8 +5,6 @@
 #import <text/decode.h>
 #import <regexp/format_string.h>
 
-NSString* const kBundleCategoryVSCode = @"VS Code";
-
 @implementation Bundle
 - (BOOL)isEqual:(id)other    { return [other isKindOfClass:[self class]] && [self.identifier isEqual:[other identifier]]; }
 - (NSUInteger)hash           { return [self.identifier hash]; }

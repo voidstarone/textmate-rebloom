@@ -9,6 +9,8 @@
 #import "../src/LanguagesPreferences.h"
 #import "../src/LanguageServersPreferences.h"
 #import "../src/BundlesPreferences.h"
+#import "../src/NativeBundlesViewController.h"
+#import "../src/VSCodeExtensionsViewController.h"
 #import "../src/PluginCatalog.h"
 #import "../src/LSPLanguageRegistry.h"
 
@@ -73,6 +75,12 @@ static Bundle* ListBundle (bundles::item_ptr const& item, NSString* category, BO
 	bundle.name      = to_ns(item->name());
 	bundle.category  = category;
 	bundle.installed = installed;
+	std::string extension, version;
+	if(plist::get_key_path(item->plist(), "vscodeExtension.identifier", extension) && plist::get_key_path(item->plist(), "vscodeExtension.version", version))
+	{
+		bundle.extensionIdentifier = to_ns(extension);
+		bundle.extensionVersion    = to_ns(version);
+	}
 	[BundlesSource() setValue:[[BundlesSource() valueForKey:@"bundles"] arrayByAddingObject:bundle] forKey:@"bundles"];
 	return bundle;
 }

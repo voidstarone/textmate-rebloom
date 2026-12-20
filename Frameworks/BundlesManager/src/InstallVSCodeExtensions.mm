@@ -8,6 +8,7 @@
 
 NSString* const kBundleInfoVSCodeExtensionKey = @"vscodeExtension";
 NSString* const kVSCodeExtensionIdentifierKey = @"identifier";
+NSString* const kVSCodeExtensionVersionKey    = @"version";
 NSString* const kVSCodeExtensionFolderKey     = @"folder";
 NSString* const kVSCodeExtensionInstallationKey = @"installation";
 
