@@ -2,6 +2,7 @@
 #import "LSPClient.h"
 #import <Preferences/AsdfTools.h>
 #import <Preferences/LSPLanguageRegistry.h>
+#import <BundlesManager/VSCodeLanguageServer.h>
 #import <settings/settings.h>
 #import <io/path.h>
 #import <ns/ns.h>
@@ -178,6 +179,23 @@ NSString* LSPLanguageIdForFile (NSString* path, NSString* fileType)
 	AsdfVersion* version   = anyVersion || isDefault ? [asdf versionOfCommand:name inDirectory:path.stringByDeletingLastPathComponent projectOnly:!anyVersion] : nil;
 	if(version)
 		executable = [asdf shimForCommand:name];
+
+	// The same goes for a server that is part of an extension. Its file can have
+	// another name, e.g. server.js run by node, so look for the server proper.
+	VSCodeLanguageServer* server = isDefault && language.usesExtensionServer ? language.chosenExtensionServer : nil;
+	if(server.bundledFile)
+	{
+		std::vector<std::string> const words = path::unescape(to_s(server.standaloneCommand));
+		NSString* standalone = to_ns(words.front());
+		if(AsdfVersion* projectVersion = [asdf versionOfCommand:standalone inDirectory:path.stringByDeletingLastPathComponent projectOnly:YES])
+		{
+			version    = projectVersion;
+			executable = [asdf shimForCommand:standalone];
+			arguments  = [NSMutableArray array];
+			for(size_t i = 1; i < words.size(); ++i)
+				[arguments addObject:to_ns(words[i])];
+		}
+	}
 
 	LSPServerConfiguration* res = [[self alloc] init];
 	res.executable  = executable;

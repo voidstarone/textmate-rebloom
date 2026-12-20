@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 
+@class VSCodeInstalledExtensions;
 @class VSCodeLanguageServer;
 
 // Posted on the main thread after a language's settings were changed.
@@ -19,6 +20,8 @@ extern NSString* const LSPLanguageSettingsDidChangeNotification;
 @property (nonatomic, readonly) NSArray<VSCodeLanguageServer*>* extensionServers;
 @property (nonatomic, readonly) VSCodeLanguageServer* chosenExtensionServer; // nil if the user chose none
 @property (nonatomic, readonly) BOOL usesExtensionServer;           // the command is the chosen extension's
+// The user chose a server of this extension, but it changed since. Not used before it is chosen again.
+@property (nonatomic, readonly) VSCodeLanguageServer* changedExtensionServer;
 // A file of the extension that the command needs and that is gone, otherwise nil.
 @property (nonatomic, readonly) NSString* missingFile;
 // What the command runs, nil if it was not found.
@@ -29,8 +32,14 @@ extern NSString* const LSPLanguageSettingsDidChangeNotification;
 @interface LSPLanguageRegistry : NSObject
 @property (class, readonly) LSPLanguageRegistry* sharedInstance;
 
+// Setting it also forgets the choices of servers whose extension was uninstalled,
+// unless that is uncertain as not all could be read.
+@property (nonatomic) VSCodeInstalledExtensions* installedExtensions;
 // The servers of the installed extensions. None is used before it is chosen.
 @property (nonatomic) NSArray<VSCodeLanguageServer*>* extensionServers;
+// Whether a chosen server has to be chosen again when its command changed, which is
+// the default. Otherwise that of another version of the extension is used as well.
+@property (nonatomic) BOOL asksWhenExtensionServerChanges;
 
 // The built-in languages, those the user added, and those an extension has a server for, by name.
 @property (nonatomic, readonly) NSArray<LSPLanguage*>* languages;
@@ -43,8 +52,8 @@ extern NSString* const LSPLanguageSettingsDidChangeNotification;
 // An empty command restores the chosen extension's or the default one. Setting
 // the default one also stops using the extension's.
 - (void)setCommand:(NSString*)command forLanguage:(NSString*)identifier;
-// Uses the server instead of the default, as long as its extension has this very
-// command: another needs to be chosen again. Nil stops using one.
+// Uses the server instead of the default, as long as its extension stays installed
+// and has this very command, see asksWhenExtensionServerChanges. Nil stops using one.
 - (void)setExtensionServer:(VSCodeLanguageServer*)server forLanguage:(NSString*)identifier;
 // NO, changing nothing, unless empty or a JSON object.
 - (BOOL)setInitOptions:(NSString*)json forLanguage:(NSString*)identifier;

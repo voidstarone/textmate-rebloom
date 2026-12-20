@@ -2,8 +2,10 @@
 #import "../src/LanguageServersPreferences.h"
 #import "../src/Keys.h"
 #import <BundlesManager/VSCodeLanguageServer.h>
+#import <BundlesManager/InstallVSCodeExtensions.h>
 #import <io/path.h>
 #import <ns/ns.h>
+#import <test/jail.h>
 
 // On the main queue, with the stored settings put back: tests run in parallel.
 static void WithCleanLanguages (void(^block)(LSPLanguageRegistry* registry))
@@ -13,7 +15,8 @@ static void WithCleanLanguages (void(^block)(LSPLanguageRegistry* registry))
 		id previous = [defaults objectForKey:kUserDefaultsLSPLanguagesKey];
 		[defaults removeObjectForKey:kUserDefaultsLSPLanguagesKey];
 		block(LSPLanguageRegistry.sharedInstance);
-		LSPLanguageRegistry.sharedInstance.extensionServers = nil;
+		LSPLanguageRegistry.sharedInstance.installedExtensions = nil;
+		LSPLanguageRegistry.sharedInstance.asksWhenExtensionServerChanges = YES;
 		if(previous)
 				[defaults setObject:previous forKey:kUserDefaultsLSPLanguagesKey];
 		else	[defaults removeObjectForKey:kUserDefaultsLSPLanguagesKey];
@@ -232,6 +235,11 @@ void test_lsp_extension_server_is_chosen_again_after_it_changed ()
 		rust = [registry languageWithIdentifier:@"rust"];
 		OAK_ASSERT([rust.command isEqualToString:rust.defaultCommand]);
 		OAK_ASSERT_EQ(rust.extensionServers.count, 1);
+		OAK_ASSERT(rust.changedExtensionServer != nil);
+
+		// Not a version next to the chosen one, so never used without asking.
+		registry.asksWhenExtensionServerChanges = NO;
+		OAK_ASSERT(![registry languageWithIdentifier:@"rust"].usesExtensionServer);
 	});
 }
 
@@ -319,5 +327,186 @@ void test_lsp_extension_server_in_settings ()
 		[table.dataSource tableView:table setObjectValue:@"pylsp" forTableColumn:commandColumn row:row];
 		OAK_ASSERT_EQ(table.numberOfRows, (NSInteger)registry.languages.count);
 		OAK_ASSERT([[registry languageWithIdentifier:@"python"].command isEqualToString:@"pylsp"]);
+	});
+}
+
+static void CreateRustVersion (test::jail_t& jail, std::string const& version)
+{
+	jail.set_content("extensions/rust-lang.rust-analyzer-" + version + "/package.json", "{ \"name\": \"rust-analyzer\", \"publisher\": \"rust-lang\", \"version\": \"" + version + "\" }");
+	jail.set_content("extensions/rust-lang.rust-analyzer-" + version + "/server/rust-analyzer", "");
+}
+
+static std::string RustCommand (test::jail_t& jail, std::string const& version)
+{
+	return jail.path("extensions/rust-lang.rust-analyzer-" + version + "/server/rust-analyzer");
+}
+
+// Adds the extension as the application does, and returns what is installed.
+static VSCodeInstalledExtensions* Add (test::jail_t& jail, NSString* identifier, std::string const& folder = NULL_STR)
+{
+	jail.set_content("Bundles/.keep", "");
+	jail.set_content("new.tmbundle/.keep", "");
+	NSMutableDictionary* extension = [NSMutableDictionary dictionaryWithObject:identifier forKey:kVSCodeExtensionIdentifierKey];
+	extension[kVSCodeExtensionFolderKey] = folder == NULL_STR ? nil : to_ns(folder);
+	[@{ @"name": identifier, kBundleInfoVSCodeExtensionKey: extension } writeToFile:to_ns(jail.path("new.tmbundle/info.plist")) atomically:YES];
+	OAK_ASSERT(InstallVSCodeBundle(to_ns(jail.path("new.tmbundle")), to_ns(jail.path("Bundles/" + to_s(identifier) + ".tmbundle")), nil));
+	return [VSCodeInstalledExtensions extensionsInDirectory:to_ns(jail.path("Bundles"))];
+}
+
+static VSCodeInstalledExtensions* Remove (test::jail_t& jail, NSString* identifier)
+{
+	OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:to_ns(jail.path("Bundles/" + to_s(identifier) + ".tmbundle")) error:nil]);
+	return [VSCodeInstalledExtensions extensionsInDirectory:to_ns(jail.path("Bundles"))];
+}
+
+void test_lsp_uninstalling_an_extension_forgets_the_choice ()
+{
+	WithCleanLanguages(^(LSPLanguageRegistry* registry){
+		for(BOOL asks : { YES, NO })
+		{
+			test::jail_t jail;
+			registry.asksWhenExtensionServerChanges = asks;
+			NSString* const swift = @"swiftlang.swift-vscode";
+			registry.installedExtensions = Add(jail, swift);
+			for(NSString* identifier in @[ @"c", @"cpp" ])
+				[registry setExtensionServer:registry.extensionServers[0] forLanguage:identifier];
+			[registry setInitOptions:@"{ \"a\": 1 }" forLanguage:@"c"];
+
+			// Replaced without uninstalling, the command is the same.
+			registry.installedExtensions = Add(jail, swift);
+			OAK_ASSERT([registry languageWithIdentifier:@"c"].usesExtensionServer);
+
+			// The list of bundles could not be read, or not all of it.
+			registry.installedExtensions = [VSCodeInstalledExtensions extensionsInDirectory:@"/no/such/folder"];
+			OAK_ASSERT(![registry languageWithIdentifier:@"c"].usesExtensionServer);
+			jail.set_content("Bundles/Partial.tmbundle/info.plist", "{ name = ");
+			registry.installedExtensions = [VSCodeInstalledExtensions extensionsInDirectory:to_ns(jail.path("Bundles"))];
+			OAK_ASSERT([registry languageWithIdentifier:@"c"].usesExtensionServer);
+			[NSFileManager.defaultManager removeItemAtPath:to_ns(jail.path("Bundles/Partial.tmbundle")) error:nil];
+
+			// Uninstalled, then installed again.
+			registry.installedExtensions = Remove(jail, swift);
+			NSDictionary* const stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsLSPLanguagesKey];
+			OAK_ASSERT([stored isEqual:(@{ @"c": @{ @"initOptions": @"{ \"a\": 1 }" } })]);
+			registry.installedExtensions = Add(jail, swift);
+			for(NSString* identifier in @[ @"c", @"cpp" ])
+			{
+				LSPLanguage* language = [registry languageWithIdentifier:identifier];
+				OAK_ASSERT([language.command isEqualToString:@"clangd"] && !language.changedExtensionServer);
+				OAK_ASSERT_EQ(language.extensionServers.count, 1);
+			}
+
+			// Deleted in Finder and added again, all without the registry noticing.
+			[registry setExtensionServer:registry.extensionServers[0] forLanguage:@"c"];
+			Remove(jail, swift);
+			registry.installedExtensions = Add(jail, swift);
+			OAK_ASSERT(![registry languageWithIdentifier:@"c"].usesExtensionServer);
+			OAK_ASSERT([registry languageWithIdentifier:@"c"].changedExtensionServer == nil);
+		}
+	});
+}
+
+void test_lsp_newest_version_of_an_extension ()
+{
+	WithCleanLanguages(^(LSPLanguageRegistry* registry){
+		test::jail_t jail;
+		NSString* const rust = @"rust-lang.rust-analyzer";
+		CreateRustVersion(jail, "1.9.0");
+		auto command = [&]{ return to_s([registry languageWithIdentifier:@"rust"].command); };
+
+		registry.installedExtensions = Add(jail, rust, jail.path("extensions/rust-lang.rust-analyzer-1.9.0"));
+		[registry setExtensionServer:[registry languageWithIdentifier:@"rust"].extensionServers[0] forLanguage:@"rust"];
+		OAK_ASSERT_EQ(command(), RustCommand(jail, "1.9.0"));
+
+		// Asking: the newest is offered, and neither version runs.
+		CreateRustVersion(jail, "1.10.0");
+		LSPLanguage* language = [registry languageWithIdentifier:@"rust"];
+		OAK_ASSERT_EQ(command(), "rust-analyzer");
+		OAK_ASSERT_EQ(language.extensionServers.count, 1);
+		OAK_ASSERT_EQ(to_s(language.extensionServers[0].command), RustCommand(jail, "1.10.0"));
+		OAK_ASSERT([language.changedExtensionServer isEqual:language.extensionServers[0]]);
+
+		// Not asking: it runs. Asking again, it is not approved by having run.
+		__block int changes = 0;
+		id observer = [NSNotificationCenter.defaultCenter addObserverForName:LSPLanguageSettingsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification*){ ++changes; }];
+		registry.asksWhenExtensionServerChanges = NO;
+		OAK_ASSERT_EQ(command(), RustCommand(jail, "1.10.0"));
+		OAK_ASSERT(![registry languageWithIdentifier:@"rust"].changedExtensionServer);
+		registry.asksWhenExtensionServerChanges = YES;
+		OAK_ASSERT_EQ(command(), "rust-analyzer");
+		[NSNotificationCenter.defaultCenter removeObserver:observer];
+		OAK_ASSERT_EQ(changes, 2);
+
+		// The folder that was chosen is gone, and the extension added again from the new one.
+		[NSFileManager.defaultManager removeItemAtPath:to_ns(jail.path("extensions/rust-lang.rust-analyzer-1.9.0")) error:nil];
+		registry.installedExtensions = Add(jail, rust, jail.path("extensions/rust-lang.rust-analyzer-1.10.0"));
+		OAK_ASSERT_EQ(command(), "rust-analyzer");
+		registry.asksWhenExtensionServerChanges = NO;
+		OAK_ASSERT_EQ(command(), RustCommand(jail, "1.10.0"));
+		registry.asksWhenExtensionServerChanges = YES;
+
+		// Chosen again, although the older folder is the one added.
+		CreateRustVersion(jail, "1.9.0");
+		registry.installedExtensions = Add(jail, rust, jail.path("extensions/rust-lang.rust-analyzer-1.9.0"));
+		[registry setExtensionServer:[registry languageWithIdentifier:@"rust"].extensionServers[0] forLanguage:@"rust"];
+		OAK_ASSERT_EQ(command(), RustCommand(jail, "1.10.0"));
+	});
+}
+
+void test_lsp_not_asking_approves_nothing_else ()
+{
+	WithCleanLanguages(^(LSPLanguageRegistry* registry){
+		test::jail_t jail;
+		CreateRustVersion(jail, "1.9.0");
+		registry.asksWhenExtensionServerChanges = NO;
+		Add(jail, @"swiftlang.swift-vscode");
+		registry.installedExtensions = Add(jail, @"rust-lang.rust-analyzer", jail.path("extensions/rust-lang.rust-analyzer-1.9.0"));
+		CreateRustVersion(jail, "1.10.0");
+		OAK_ASSERT(![registry languageWithIdentifier:@"rust"].usesExtensionServer); // never chosen
+		[registry setExtensionServer:[registry languageWithIdentifier:@"c"].extensionServers[0] forLanguage:@"c"];
+		OAK_ASSERT([registry languageWithIdentifier:@"c"].usesExtensionServer);
+		for(NSString* identifier in @[ @"cpp", @"objective-c", @"rust" ])
+			OAK_ASSERT(![registry languageWithIdentifier:identifier].usesExtensionServer);
+
+		// The server links out of the extension: not even offered.
+		NSString* file = to_ns(RustCommand(jail, "1.10.0"));
+		[registry setExtensionServer:[registry languageWithIdentifier:@"rust"].extensionServers[0] forLanguage:@"rust"];
+		OAK_ASSERT([[registry languageWithIdentifier:@"rust"].command isEqualToString:file]);
+		for(NSString* path in @[ file, to_ns(RustCommand(jail, "1.9.0")) ])
+		{
+			[NSFileManager.defaultManager removeItemAtPath:path error:nil];
+			[NSFileManager.defaultManager createSymbolicLinkAtPath:path withDestinationPath:@"/bin/ls" error:nil];
+		}
+		OAK_ASSERT_EQ([registry languageWithIdentifier:@"rust"].extensionServers.count, 0);
+		OAK_ASSERT([[registry languageWithIdentifier:@"rust"].command isEqualToString:@"rust-analyzer"]);
+	});
+}
+
+void test_lsp_ask_again_check_box ()
+{
+	WithCleanLanguages(^(LSPLanguageRegistry* registry){
+		test::jail_t jail;
+		CreateRustVersion(jail, "1.9.0");
+		registry.installedExtensions = Add(jail, @"rust-lang.rust-analyzer", jail.path("extensions/rust-lang.rust-analyzer-1.9.0"));
+		[registry setExtensionServer:[registry languageWithIdentifier:@"rust"].extensionServers[0] forLanguage:@"rust"];
+		CreateRustVersion(jail, "1.10.0");
+
+		LanguageServersPreferences* page = [[LanguageServersPreferences alloc] init];
+		[page.view layoutSubtreeIfNeeded];
+		NSTableView* table = page.tableView;
+		NSUInteger row = [[registry.languages valueForKey:@"identifier"] indexOfObject:@"rust"];
+		[table selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+		NSTableColumn* commandColumn = [table tableColumnWithIdentifier:@"command"];
+		OAK_ASSERT_EQ(page.askAgainCheckBox.state, NSControlStateValueOn);
+		OAK_ASSERT_EQ(page.serverPopUpButton.indexOfSelectedItem, 0);
+
+		[page.askAgainCheckBox performClick:nil];
+		OAK_ASSERT(!registry.asksWhenExtensionServerChanges);
+		OAK_ASSERT_EQ(page.askAgainCheckBox.state, NSControlStateValueOff);
+		OAK_ASSERT_EQ(page.serverPopUpButton.indexOfSelectedItem, 1);
+		OAK_ASSERT_EQ(to_s((NSString*)[table.dataSource tableView:table objectValueForTableColumn:commandColumn row:row]), RustCommand(jail, "1.10.0"));
+		[page.askAgainCheckBox performClick:nil];
+		OAK_ASSERT(registry.asksWhenExtensionServerChanges);
+		OAK_ASSERT([[table.dataSource tableView:table objectValueForTableColumn:commandColumn row:row] isEqual:@"rust-analyzer"]);
 	});
 }

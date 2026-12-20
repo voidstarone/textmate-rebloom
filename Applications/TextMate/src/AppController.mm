@@ -604,7 +604,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 	}
 	[BundlesManager.sharedInstance loadBundlesIndex];
 	// Before documents are opened, as it decides about their language server.
-	[LSPLanguageRegistry.sharedInstance bind:@"extensionServers" toObject:BundlesManager.sharedInstance withKeyPath:@"vscodeLanguageServers" options:nil];
+	[LSPLanguageRegistry.sharedInstance bind:@"installedExtensions" toObject:BundlesManager.sharedInstance withKeyPath:@"installedVSCodeExtensions" options:nil];
 
 	if(BOOL restoreSession = ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableSessionRestoreKey])
 	{

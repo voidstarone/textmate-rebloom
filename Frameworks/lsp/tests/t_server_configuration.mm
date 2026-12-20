@@ -249,3 +249,71 @@ void test_extension_server_in_a_script ()
 		OAK_ASSERT_EQ(configuration.arguments.count, 0);
 	});
 }
+
+// .tool-versions of a project has priority over a chosen extension's server, that
+// in the home folder only selects the version of one that has no location.
+void test_asdf_version_replaces_an_extension_server ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		NSString*(^shim)(NSString*, NSString*) = ^(NSString* name, NSString* plugin){
+			NSString* path = Write(folder, [@"asdf/shims" stringByAppendingPathComponent:name], [NSString stringWithFormat:@"#!/bin/sh\n# asdf-plugin: %@ 1.0\n# asdf-plugin: %@ 2.0\n", plugin, plugin]);
+			[NSFileManager.defaultManager setAttributes:@{ NSFilePosixPermissions: @0755 } ofItemAtPath:path error:nil];
+			return path;
+		};
+		NSString* rust    = shim(@"rust-analyzer", @"rust");
+		NSString* node    = shim(@"node", @"nodejs");
+		NSString* pyright = shim(@"pyright-langserver", @"nodejs");
+		NSString* zls     = shim(@"zls", @"zls");
+		AsdfTools* asdf = [[AsdfTools alloc] initWithDataDirectory:[folder stringByAppendingPathComponent:@"asdf"] executable:@"/usr/bin/true" homeDirectory:[folder stringByAppendingPathComponent:@"home"]];
+		Write(folder, @"home/.tool-versions", @"rust 2.0\nnodejs 2.0\nzls 2.0\n");
+		Write(folder, @"home/project/.tool-versions", @"rust 1.0\nnodejs 1.0\nzls 1.0\n");
+
+		NSString* extensions = [folder stringByAppendingPathComponent:@"extensions"];
+		Write(extensions, @"server/rust-analyzer", @"");
+		NSString* script = Write(extensions, @"dist/server.js", @"");
+		registry.extensionServers = @[
+			[VSCodeLanguageServer serverForExtension:@"rust-lang.rust-analyzer" name:@"Rust" folder:extensions],
+			[VSCodeLanguageServer serverForExtension:@"ms-pyright.pyright" name:@"Pyright" folder:extensions],
+			[VSCodeLanguageServer serverForExtension:@"ziglang.vscode-zig" name:@"Zig" folder:nil],
+		];
+		for(NSString* identifier in @[ @"rust", @"python", @"zig" ])
+		{
+			[registry setExtensionServer:[registry languageWithIdentifier:identifier].extensionServers[0] forLanguage:identifier];
+			[registry setEnabled:YES forLanguage:identifier];
+		}
+		LSPServerConfiguration*(^at)(NSString*, NSString*) = ^(NSString* name, NSString* fileType){
+			return [LSPServerConfiguration configurationForPath:Write(folder, name, @"") fileType:fileType directory:nil asdf:asdf];
+		};
+
+		// A program of the extension.
+		OAK_ASSERT([at(@"home/a.rs", @"source.rust").executable isEqualToString:[extensions stringByAppendingPathComponent:@"server/rust-analyzer"]]);
+		OAK_ASSERT([at(@"home/project/a.rs", @"source.rust").executable isEqualToString:rust]);
+		OAK_ASSERT([at(@"home/project/a.rs", @"source.rust").environment isEqual:@{ @"ASDF_RUST_VERSION": @"1.0" }]);
+
+		// A script of the extension: its node is a bare name, so that one has a version anywhere.
+		LSPServerConfiguration* configuration = at(@"home/a.py", @"source.python");
+		OAK_ASSERT([configuration.executable isEqualToString:node]);
+		OAK_ASSERT([configuration.arguments isEqual:(@[ script, @"--stdio" ])]);
+		OAK_ASSERT([configuration.environment isEqual:@{ @"ASDF_NODEJS_VERSION": @"2.0" }]);
+		configuration = at(@"home/project/a.py", @"source.python");
+		OAK_ASSERT([configuration.executable isEqualToString:pyright]);
+		OAK_ASSERT([configuration.arguments isEqual:@[ @"--stdio" ]]);
+		OAK_ASSERT([configuration.environment isEqual:@{ @"ASDF_NODEJS_VERSION": @"1.0" }]);
+
+		// The project's node without the server runs the script.
+		[NSFileManager.defaultManager removeItemAtPath:pyright error:nil];
+		configuration = at(@"home/project/a.py", @"source.python");
+		OAK_ASSERT([configuration.executable isEqualToString:node]);
+		OAK_ASSERT([configuration.arguments isEqual:(@[ script, @"--stdio" ])]);
+		OAK_ASSERT([configuration.environment isEqual:@{ @"ASDF_NODEJS_VERSION": @"1.0" }]);
+
+		// On PATH.
+		OAK_ASSERT([at(@"home/a.zig", @"source.zig").executable isEqualToString:zls]);
+		OAK_ASSERT([at(@"home/a.zig", @"source.zig").environment isEqual:@{ @"ASDF_ZLS_VERSION": @"2.0" }]);
+		OAK_ASSERT([at(@"home/project/a.zig", @"source.zig").environment isEqual:@{ @"ASDF_ZLS_VERSION": @"1.0" }]);
+
+		// .tm_properties still comes first.
+		Write(folder, @"home/project/set/.tm_properties", @"lspCommand = \"/opt/rust-analyzer\"\n");
+		OAK_ASSERT([at(@"home/project/set/a.rs", @"source.rust").executable isEqualToString:@"/opt/rust-analyzer"]);
+	});
+}

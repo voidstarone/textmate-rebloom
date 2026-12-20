@@ -11,6 +11,7 @@ extern NSString* const kLanguageServersPreferencesIdentifier;
 @property (nonatomic, readonly) NSTextView* optionsTextView;
 // The servers for the selected language: the default and those of VS Code extensions.
 @property (nonatomic, readonly) NSPopUpButton* serverPopUpButton;
+@property (nonatomic, readonly) NSButton* askAgainCheckBox;
 // Uses the server for the selected language, after the user agreed. Nil for the default.
 - (void)useExtensionServer:(VSCodeLanguageServer*)server;
 // Runs the executable for the selected language, with the same arguments.

@@ -1,7 +1,7 @@
 #import "Bundle.h"
 #import <bundles/item.h>
 
-@class VSCodeLanguageServer;
+@class VSCodeInstalledExtensions;
 
 extern NSString* const kUserDefaultsDisableBundleUpdatesKey;
 extern NSString* const kUserDefaultsLastBundleUpdateCheckKey;
@@ -10,8 +10,8 @@ extern NSString* const kUserDefaultsLastBundleUpdateCheckKey;
 @property (class, readonly) BundlesManager* sharedInstance;
 
 @property (nonatomic, readonly) NSArray<Bundle*>* bundles;
-// Language servers of the installed VS Code extensions. Observable.
-@property (nonatomic, readonly) NSArray<VSCodeLanguageServer*>* vscodeLanguageServers;
+// Read from disk. Observers are notified when bundles were installed or uninstalled.
+@property (nonatomic, readonly) VSCodeInstalledExtensions* installedVSCodeExtensions;
 
 - (NSProgress*)installBundles:(NSArray<Bundle*>*)someBundles completionHandler:(void(^)(NSArray<Bundle*>*))callback;
 - (void)uninstallBundle:(Bundle*)aBundle;

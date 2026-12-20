@@ -29,6 +29,7 @@ static NSString* const kColumnStatus   = @"status";
 @property (nonatomic, readwrite) NSTableView* tableView;
 @property (nonatomic, readwrite) NSTextView* optionsTextView;
 @property (nonatomic, readwrite) NSPopUpButton* serverPopUpButton;
+@property (nonatomic, readwrite) NSButton* askAgainCheckBox;
 @end
 
 @implementation LanguageServersPreferences
@@ -123,6 +124,10 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 	_serverPopUpButton.target = self;
 	_serverPopUpButton.action = @selector(takeServerFrom:);
 	_serverHint = CreateHint(@"");
+	_askAgainCheckBox = OakCreateCheckBox(@"Ask again when an extension’s server changes");
+	_askAgainCheckBox.target  = self;
+	_askAgainCheckBox.action  = @selector(takeAskAgainFrom:);
+	_askAgainCheckBox.toolTip = @"For all languages. When off, updates of an extension whose server you chose are run without asking.";
 
 	_initOptionsLabel = OakCreateLabel(@"");
 	_initOptionsError = OakCreateLabel(@"Not a JSON object: not saved.");
@@ -150,6 +155,7 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 		@"server":    _serverLabel,
 		@"servers":   _serverPopUpButton,
 		@"source":    _serverHint,
+		@"ask":       _askAgainCheckBox,
 		@"label":     _initOptionsLabel,
 		@"error":     _initOptionsError,
 		@"options":   CreateScrollView(_optionsTextView),
@@ -162,7 +168,8 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[server]-[servers(==240)]-12-[source]-|" options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[label]-(>=8)-[error]-|" options:NSLayoutFormatAlignAllBaseline metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[options]-|" options:0 metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-[languages(>=50)]-8-[hint]-16-[servers]-16-[label]-6-[options(==90)]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-[languages(>=50)]-8-[hint]-16-[servers]-14-[ask]-16-[label]-6-[options(==90)]-|" options:0 metrics:nil views:views]];
+	[_askAgainCheckBox.leadingAnchor constraintEqualToAnchor:_serverPopUpButton.leadingAnchor].active = YES;
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[add(==19)]" options:0 metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[remove(==19)]" options:0 metrics:nil views:views]];
 	self.view = view;
@@ -218,8 +225,17 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 	}
 }
 
+- (IBAction)takeAskAgainFrom:(id)sender
+{
+	[_tableView abortEditing];
+	LSPLanguageRegistry.sharedInstance.asksWhenExtensionServerChanges = _askAgainCheckBox.state == NSControlStateValueOn;
+	[self reloadSelecting:self.selectedLanguage.identifier];
+}
+
 - (void)updateServers
 {
+	_askAgainCheckBox.state = LSPLanguageRegistry.sharedInstance.asksWhenExtensionServerChanges ? NSControlStateValueOn : NSControlStateValueOff;
+
 	LSPLanguage* language = self.selectedLanguage;
 	[_serverPopUpButton removeAllItems];
 	[_serverPopUpButton.menu addItemWithTitle:(language.defaultCommand.length ? [NSString stringWithFormat:@"Default (%@)", language.defaultCommand] : @"None") action:nil keyEquivalent:@""];
@@ -240,9 +256,11 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 	else if(language.hasOwnCommand)
 		_serverHint.stringValue = @"Your own command is used. Clear it to choose.";
 	else if(language.missingFile)
-		_serverHint.stringValue = @"The extension’s folder has moved or was updated. Add the extension again in Bundles.";
+		_serverHint.stringValue = @"The extension’s folder is gone. Add the extension again in Bundles.";
+	else if(language.changedExtensionServer)
+		_serverHint.stringValue = [NSString stringWithFormat:@"“%@” has another version of its server than you chose. Choose it again to use it.", language.changedExtensionServer.extensionName];
 	else if(language.usesExtensionServer)
-		_serverHint.stringValue = language.chosenExtensionServer.bundledFile ? @"Runs a program that is part of the extension." : @"Runs the server this extension uses, which you install.";
+		_serverHint.stringValue = language.chosenExtensionServer.bundledFile ? [NSString stringWithFormat:@"Runs a program of the extension in “%@”.", language.chosenExtensionServer.extensionFolder.lastPathComponent] : @"Runs the server this extension uses, which you install.";
 	else
 		_serverHint.stringValue = @"An installed VS Code extension has a server for this language.";
 }
@@ -415,6 +433,8 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 	LSPLanguage* language = _languages[row];
 	if([column.identifier isEqualToString:kColumnSource] && language.usesExtensionServer)
 		return [NSString stringWithFormat:@"From the VS Code extension “%@”.", language.chosenExtensionServer.extensionName];
+	if([column.identifier isEqualToString:kColumnSource] && language.changedExtensionServer)
+		return [NSString stringWithFormat:@"The server of the VS Code extension “%@” changed since you chose it. Choose it again to use it.", language.changedExtensionServer.extensionName];
 	if([column.identifier isEqualToString:kColumnCommand] && language.usesExtensionServer)
 		return language.command;
 	if(![column.identifier isEqualToString:kColumnStatus])
@@ -427,9 +447,11 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 
 - (void)tableView:(NSTableView*)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn*)column row:(NSInteger)row
 {
+	LSPLanguage* language = _languages[row];
+	if([column.identifier isEqualToString:kColumnSource])
+		[(NSTextFieldCell*)cell setTextColor:language.changedExtensionServer && !language.hasOwnCommand ? NSColor.systemOrangeColor : NSColor.controlTextColor];
 	if(![column.identifier isEqualToString:kColumnStatus])
 		return;
-	LSPLanguage* language = _languages[row];
 	NSColor* color = NSColor.secondaryLabelColor;
 	if([self isServerFound:language])
 		color = NSColor.systemGreenColor;

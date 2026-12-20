@@ -770,14 +770,14 @@ namespace
 	return _bundles;
 }
 
-+ (NSSet*)keyPathsForValuesAffectingVscodeLanguageServers
++ (NSSet*)keyPathsForValuesAffectingInstalledVSCodeExtensions
 {
 	return [NSSet setWithObject:@"bundles"];
 }
 
-- (NSArray<VSCodeLanguageServer*>*)vscodeLanguageServers
+- (VSCodeInstalledExtensions*)installedVSCodeExtensions
 {
-	return [VSCodeLanguageServer serversOfBundlesInDirectory:VSCodeBundlesDirectory()];
+	return [VSCodeInstalledExtensions extensionsInDirectory:VSCodeBundlesDirectory()];
 }
 
 - (NSArray<Bundle*>*)bundlesByLoadingIndex

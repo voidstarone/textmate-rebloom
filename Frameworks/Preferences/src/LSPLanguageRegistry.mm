@@ -12,9 +12,11 @@ static NSString* const kEnabledKey     = @"enabled";
 static NSString* const kCommandKey     = @"command";
 static NSString* const kInitOptionsKey = @"initOptions";
 static NSString* const kCustomKey      = @"custom";
-static NSString* const kExtensionKey   = @"extension"; // { identifier, command } of the chosen server
+static NSString* const kExtensionKey   = @"extension"; // { identifier, installation, command, folder } of the server as it was chosen
 static NSString* const kExtensionIdentifierKey = @"identifier";
+static NSString* const kExtensionInstallationKey = @"installation";
 static NSString* const kExtensionCommandKey    = @"command";
+static NSString* const kExtensionFolderKey     = @"folder"; // only if the server is part of the extension
 
 @interface LSPLanguage ()
 @property (nonatomic, readwrite) NSString* identifier;
@@ -27,6 +29,7 @@ static NSString* const kExtensionCommandKey    = @"command";
 @property (nonatomic, readwrite) BOOL hasOwnCommand;
 @property (nonatomic, readwrite) NSArray<VSCodeLanguageServer*>* extensionServers;
 @property (nonatomic, readwrite) VSCodeLanguageServer* chosenExtensionServer;
+@property (nonatomic, readwrite) VSCodeLanguageServer* changedExtensionServer;
 @property (nonatomic, readwrite) NSString* initializationOptions;
 @end
 
@@ -99,6 +102,17 @@ static NSString* StringValue (id value)
 	return [value isKindOfClass:NSString.class] ? value : @"";
 }
 
+static NSString* AsString (id value)
+{
+	return [value isKindOfClass:NSString.class] ? value : nil;
+}
+
+static BOOL IsChoiceOfInstallation (NSDictionary* chosen, VSCodeLanguageServer* server)
+{
+	return [server.extensionIdentifier isEqual:chosen[kExtensionIdentifierKey]]
+		&& [server.installationIdentifier ?: @"" isEqual:chosen[kExtensionInstallationKey] ?: @""];
+}
+
 static NSString* Trim (NSString* string)
 {
 	return [string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
@@ -168,13 +182,24 @@ static NSString* Trim (NSString* string)
 
 		NSDictionary* chosen = [settings[kExtensionKey] isKindOfClass:NSDictionary.class] ? settings[kExtensionKey] : nil;
 		NSMutableArray<VSCodeLanguageServer*>* servers = [NSMutableArray array];
-		for(VSCodeLanguageServer* server in _extensionServers)
+		for(VSCodeLanguageServer* installed in _extensionServers)
 		{
-			if([server.command isEqualToString:language.defaultCommand] || ![[NSSet setWithArray:language.languageIds] isSubsetOfSet:[NSSet setWithArray:server.languageIds]])
+			if(![[NSSet setWithArray:language.languageIds] isSubsetOfSet:[NSSet setWithArray:installed.languageIds]])
+				continue;
+
+			VSCodeLanguageServer* server = installed.serverInNewestVersion;
+			if([server.command isEqualToString:language.defaultCommand] || server.linksOutsideExtension)
 				continue;
 			[servers addObject:server];
-			if([server.extensionIdentifier isEqual:chosen[kExtensionIdentifierKey]] && [server.command isEqual:chosen[kExtensionCommandKey]])
-				language.chosenExtensionServer = server;
+
+			if(!IsChoiceOfInstallation(chosen, server))
+				continue;
+			// The choice is stored as the user made it and never updated, so that
+			// asking again applies to all changes since then.
+			BOOL const isSame = [server.command isEqual:chosen[kExtensionCommandKey]];
+			if(isSame || (!self.asksWhenExtensionServerChanges && [server isVersionOfServerInFolder:AsString(chosen[kExtensionFolderKey])]))
+					language.chosenExtensionServer = server;
+			else	language.changedExtensionServer = server;
 		}
 		language.extensionServers = servers;
 
@@ -220,6 +245,44 @@ static NSString* Trim (NSString* string)
 	if([_extensionServers ?: @[ ] isEqualToArray:servers ?: @[ ]])
 		return;
 	_extensionServers = [servers copy];
+	[NSNotificationCenter.defaultCenter postNotificationName:LSPLanguageSettingsDidChangeNotification object:self];
+}
+
+- (void)setInstalledExtensions:(VSCodeInstalledExtensions*)extensions
+{
+	_installedExtensions = extensions;
+	self.extensionServers = extensions.servers;
+	if(!extensions.isComplete)
+		return;
+
+	NSDictionary<NSString*, NSDictionary*>* stored = self.storedSettings;
+	for(NSString* identifier in stored)
+	{
+		id choice = stored[identifier][kExtensionKey];
+		if(!choice)
+			continue;
+		NSString* extension = [choice isKindOfClass:NSDictionary.class] ? AsString(choice[kExtensionIdentifierKey]) : nil;
+		if(extension && [extensions hasExtension:extension installation:AsString(choice[kExtensionInstallationKey])])
+			continue;
+
+		NSMutableDictionary* settings = [stored[identifier] mutableCopy];
+		settings[kExtensionKey] = nil;
+		[self storeSettings:settings forLanguage:identifier]; // also for languages no longer listed
+	}
+}
+
+- (BOOL)asksWhenExtensionServerChanges
+{
+	return ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsLSPFollowExtensionUpdatesKey];
+}
+
+- (void)setAsksWhenExtensionServerChanges:(BOOL)flag
+{
+	if(flag == self.asksWhenExtensionServerChanges)
+		return;
+	if(flag)
+			[NSUserDefaults.standardUserDefaults removeObjectForKey:kUserDefaultsLSPFollowExtensionUpdatesKey];
+	else	[NSUserDefaults.standardUserDefaults setBool:YES forKey:kUserDefaultsLSPFollowExtensionUpdatesKey];
 	[NSNotificationCenter.defaultCenter postNotificationName:LSPLanguageSettingsDidChangeNotification object:self];
 }
 
@@ -278,7 +341,13 @@ static NSString* Trim (NSString* string)
 {
 	if(server && ![[self languageWithIdentifier:identifier].extensionServers containsObject:server])
 		return;
-	[self setValue:(server ? @{ kExtensionIdentifierKey: server.extensionIdentifier, kExtensionCommandKey: server.command } : nil) forSetting:kExtensionKey ofLanguage:identifier];
+
+	NSMutableDictionary* choice = server ? [NSMutableDictionary dictionary] : nil;
+	choice[kExtensionIdentifierKey]   = server.extensionIdentifier;
+	choice[kExtensionInstallationKey] = server.installationIdentifier;
+	choice[kExtensionCommandKey]      = server.command;
+	choice[kExtensionFolderKey]       = server.extensionFolder;
+	[self setValue:choice forSetting:kExtensionKey ofLanguage:identifier];
 }
 
 - (BOOL)setInitOptions:(NSString*)json forLanguage:(NSString*)identifier

@@ -9,6 +9,7 @@
 NSString* const kBundleInfoVSCodeExtensionKey = @"vscodeExtension";
 NSString* const kVSCodeExtensionIdentifierKey = @"identifier";
 NSString* const kVSCodeExtensionFolderKey     = @"folder";
+NSString* const kVSCodeExtensionInstallationKey = @"installation";
 
 // A converted extension, waiting for the user to accept it
 @interface VSCodeInstallCandidate : NSObject
@@ -93,7 +94,7 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 				[identifiers addObject:extension.identifier];
 
 				extension.permanentFolder = isArchive ? nil : folder.stringByStandardizingPath;
-				VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:extension.identifier name:extension.name folder:extension.permanentFolder];
+				VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:extension.identifier name:extension.name folder:extension.permanentFolder].serverInNewestVersion;
 				if(!server.bundledFile || [NSFileManager.defaultManager fileExistsAtPath:server.bundledFile])
 					candidate.server = server;
 
@@ -187,6 +188,28 @@ static BOOL ConfirmInstall (NSArray<VSCodeInstallCandidate*>* candidates, NSUInt
 	return [alert runModal] == NSAlertFirstButtonReturn;
 }
 
+BOOL InstallVSCodeBundle (NSString* bundlePath, NSString* destinationPath, NSError** error)
+{
+	NSDictionary*(^extensionInBundle)(NSString*) = ^NSDictionary*(NSString* path){
+		id res = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"info.plist"]][kBundleInfoVSCodeExtensionKey];
+		return [res isKindOfClass:NSDictionary.class] ? res : nil;
+	};
+
+	NSURL* infoURL            = [NSURL fileURLWithPath:[bundlePath stringByAppendingPathComponent:@"info.plist"]];
+	NSMutableDictionary* info = [[NSDictionary dictionaryWithContentsOfURL:infoURL error:error] mutableCopy];
+	if(!info)
+		return NO;
+
+	NSMutableDictionary* extension = [extensionInBundle(bundlePath) mutableCopy] ?: [NSMutableDictionary dictionary];
+	NSDictionary* replaced         = extensionInBundle(destinationPath);
+	extension[kVSCodeExtensionInstallationKey] = replaced ? replaced[kVSCodeExtensionInstallationKey] : NSUUID.UUID.UUIDString;
+	info[kBundleInfoVSCodeExtensionKey] = extension;
+	if(![info writeToURL:infoURL error:error])
+		return NO;
+
+	return [NSFileManager.defaultManager replaceItemAtURL:[NSURL fileURLWithPath:destinationPath isDirectory:YES] withItemAtURL:[NSURL fileURLWithPath:bundlePath isDirectory:YES] backupItemName:nil options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error];
+}
+
 void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* bundlesDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths))
 {
 	NSFileManager* fm = NSFileManager.defaultManager;
@@ -218,7 +241,7 @@ void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* bundlesDirect
 				{
 					NSError* error;
 					NSURL* destURL = [bundlesURL URLByAppendingPathComponent:candidate.bundlePath.lastPathComponent isDirectory:YES];
-					if([fm replaceItemAtURL:destURL withItemAtURL:[NSURL fileURLWithPath:candidate.bundlePath isDirectory:YES] backupItemName:nil options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:&error])
+					if(InstallVSCodeBundle(candidate.bundlePath, destURL.path, &error))
 					{
 						os_log(OS_LOG_DEFAULT, "Installed VS Code extension at: %{public}@", destURL.path);
 						[installedPaths addObject:destURL.path];

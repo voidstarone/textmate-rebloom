@@ -7,6 +7,14 @@ extern NSString* const kBundleInfoVSCodeExtensionKey;
 extern NSString* const kVSCodeExtensionIdentifierKey;
 extern NSString* const kVSCodeExtensionFolderKey; // where it was converted from, absent if that was an archive
 
+// Differs between installations of the same extension, unless one replaced the other.
+// What the user allowed is for one of them, so that it ends with uninstalling, however
+// that was done.
+extern NSString* const kVSCodeExtensionInstallationKey;
+
+// Moves a converted extension to its place, where it can replace an earlier version.
+BOOL InstallVSCodeBundle (NSString* bundlePath, NSString* destinationPath, NSError** error);
+
 // Converts extensions (vsix archives or unpacked folders) to bundles, and after asking
 // the user, installs them in ‘bundlesDirectory’. Call on the main thread, which is also
 // where the handler gets the paths of the installed bundles.

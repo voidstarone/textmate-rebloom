@@ -92,6 +92,8 @@ extern NSString* const kUserDefaultsLineNumberFontNameKey;
 extern NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey;
 // Settings per language, see LSPLanguageRegistry.
 extern NSString* const kUserDefaultsLSPLanguagesKey;
+// Updated servers of VS Code extensions are used without asking again.
+extern NSString* const kUserDefaultsLSPFollowExtensionUpdatesKey;
 
 // ==============
 // = Formatters =

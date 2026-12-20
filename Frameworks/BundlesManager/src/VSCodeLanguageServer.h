@@ -10,14 +10,39 @@ NS_ASSUME_NONNULL_BEGIN
 // The executable or script when it is a part of the extension. Nil when the
 // extension expects the server on PATH.
 @property (nonatomic, readonly, nullable) NSString* bundledFile;
+@property (nonatomic, readonly, nullable) NSString* extensionFolder; // set when the above is
+// The server when it is installed by itself, such as with asdf. The same as
+// ‘command’ if it is not a part of the extension.
+@property (nonatomic, readonly) NSString* standaloneCommand;
+// The bundled file links to something outside of the extension’s folder.
+@property (nonatomic, readonly) BOOL linksOutsideExtension;
+// See VSCodeInstalledExtensions.
+@property (nonatomic, nullable) NSString* installationIdentifier;
 
 // Nil if the extension is not known to have a server. One that is a part of the
 // extension needs the extension’s unpacked folder. It is not checked to exist.
 + (nullable instancetype)serverForExtension:(NSString*)identifier name:(NSString*)name folder:(nullable NSString*)folder;
 // Whether the extension’s server is in its folder, i.e. unusable without one.
 + (BOOL)isServerBundledWithExtension:(NSString*)identifier;
-// Those of the bundles in the directory that were made from an extension.
-+ (NSArray<VSCodeLanguageServer*>*)serversOfBundlesInDirectory:(NSString*)directory;
+
+// VS Code has a folder per version of an extension, ‘publisher.name-1.2.3’, and
+// removes old ones. This is the server in the newest of those next to this one’s
+// folder, of the same extension according to its manifest. Returns the receiver if
+// there is none, or when it is not in such a folder.
+- (VSCodeLanguageServer*)serverInNewestVersion;
+// Whether the server’s extension is in a folder for a version, next to the given one for a version.
+- (BOOL)isVersionOfServerInFolder:(nullable NSString*)folder;
+@end
+
+// The extensions that were made into bundles.
+@interface VSCodeInstalledExtensions : NSObject
+@property (nonatomic, readonly) NSArray<VSCodeLanguageServer*>* servers;
+// No if something could not be read. Extensions may then be installed that are not known here.
+@property (nonatomic, readonly, getter = isComplete) BOOL complete;
+
++ (instancetype)extensionsInDirectory:(NSString*)directory;
+// The installation is nil for bundles made before these had an identifier.
+- (BOOL)hasExtension:(NSString*)identifier installation:(nullable NSString*)installationIdentifier;
 @end
 
 NS_ASSUME_NONNULL_END

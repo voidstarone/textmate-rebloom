@@ -17,11 +17,25 @@ An installed [VS Code extension](vscode-extensions.md) can have another server f
 What runs for a file is, in this order:
 
 1. `lspCommand` in `.tm_properties`
-2. your own command in Settings
-3. the server of the extension you chose
-4. the default command
+2. the version of the server that the project's `.tool-versions` selects, see [asdf](#asdf)
+3. your own command in Settings
+4. the server of the extension you chose
+5. the default command
 
-Uninstalling the extension returns to the default. If you install it again with the same command, your choice applies again. The initialization options belong to the language, and are sent to whichever of the last three runs.
+The initialization options belong to the language, and are sent to whichever of the last four runs.
+
+Uninstalling the extension returns to the default and forgets your choice, also when its bundle was deleted in Finder. After installing it again you need to choose its server again. Adding an extension again without uninstalling it first is an update, see below.
+
+### Updates of an extension
+
+VS Code has a folder for each version of an extension. TextMate offers the server of the newest one next to the folder that was added, so the extension does not need to be added again. **Ask again when an extension's server changes** sets what happens to servers you already chose, for all languages:
+
+- **On**, the default: the new version is not run until you choose it again. Meanwhile neither version runs: the language uses its default command, and its **Source** is orange.
+- **Off**: the new version is used for files opened from then on. This is convenient, but programs from the extension's publisher then run without you having seen that they changed. A bad update, or anything able to write to the folder with the extensions, gets to run code as you.
+
+When off, only other versions in the same folder are accepted, whose `package.json` names the same extension, and only a server file that is inside the extension. A server you did not choose still needs to be chosen. Turning the setting on again asks about everything that changed since you last chose.
+
+### Known extensions
 
 Extensions do not declare their server, so TextMate has a list of known ones:
 
@@ -48,7 +62,7 @@ Extensions do not declare their server, so TextMate has a list of known ones:
 
 Languages without a default server, such as Zig, are listed while such an extension is installed.
 
-- **Servers that are part of an extension** are programs from its publisher, run from the extension's folder. They are only available when the extension was installed from an unpacked folder, as in `~/.vscode/extensions`, not from a `.vsix` file. The folder must stay in place. VS Code uses a new one for each version of the extension: the server is then shown as not found until you install the extension again in **Settings → Bundles**. As its command is another, you need to choose it again.
+- **Servers that are part of an extension** are programs from its publisher, run from the extension's folder. They are only available when the extension was installed from an unpacked folder, as in `~/.vscode/extensions`, not from a `.vsix` file. The folder must stay in place, or be replaced by that of a newer version as VS Code does. Otherwise the server is shown as not found until you add the extension again in **Settings → Bundles**. A server file that links to something outside of the extension is not offered.
 - **Servers from `PATH`** are not installed by TextMate. They are shown as not found like any other.
 - The server of Pylance may only be used with Microsoft's products, so a free alternative takes its place. The same goes for the C/C++ extension (`ms-vscode.cpptools`), for which that is `clangd`, the default.
 - Extensions not in the list, or whose server is the default, change nothing.
@@ -59,6 +73,7 @@ Servers installed with [asdf](https://asdf-vm.com) are found without adding its 
 
 - A command without a folder, such as `gopls`, or an asdf shim uses that version, or the one in `~/.tool-versions`.
 - A location chosen with **Choose Server…**, or that of an extension's server, is the default. A project's own `.tool-versions` replaces it, `~/.tool-versions` does not.
+- This includes the server of a VS Code extension you chose: the project's version of the same server runs instead, such as `pyright-langserver` for the Pyright extension's script.
 - If the selected version does not have the server, the default is used. Install the server for that version and run `asdf reshim`.
 
 Versions selected in other ways, such as `.ruby-version`, work when the server is only available as a shim. After changing `.tool-versions`, use **Restart Server** in the status bar's LSP menu.
