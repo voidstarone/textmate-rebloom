@@ -306,6 +306,8 @@ static NSString* PatternFromConfiguration (id obj)
 	NSString* pattern = AsString(obj) ?: AsString(AsDictionary(obj)[@"pattern"]);
 	if([AsString(AsDictionary(obj)[@"flags"]) containsString:@"i"])
 		pattern = [@"(?i)" stringByAppendingString:pattern ?: @""];
+	// In JavaScript the hyphen in ‘[\w-.]’ is literal, here it is an error
+	pattern = [pattern stringByReplacingOccurrencesOfString:@"(?<!\\\\)((?:\\\\\\\\)*\\\\[wdsWDS])-" withString:@"$1\\\\-" options:NSRegularExpressionSearch range:NSMakeRange(0, pattern.length)];
 	// The syntax is JavaScript’s, so not all are valid here
 	return pattern.length && regexp::validate(to_s(pattern)) == NULL_STR ? pattern : nil;
 }
@@ -401,6 +403,39 @@ static NSDictionary* FoldingSettings (NSDictionary* config)
 	return res;
 }
 
+static NSArray<NSDictionary*>* OnEnterRules (NSDictionary* config)
+{
+	NSMutableArray* res = [NSMutableArray array];
+	for(NSDictionary* item in Dictionaries(config[@"onEnterRules"]))
+	{
+		NSMutableDictionary* rule = [NSMutableDictionary dictionary];
+		rule[@"beforeText"] = PatternFromConfiguration(item[@"beforeText"]);
+		BOOL valid = rule[@"beforeText"] != nil;
+		for(NSString* key in @[ @"afterText", @"previousLineText" ])
+		{
+			id pattern = item[key];
+			if(!pattern || pattern == NSNull.null || [pattern isEqual:@""])
+				continue;
+			// Without the condition, the rule would apply where it should not
+			rule[key] = PatternFromConfiguration(pattern);
+			valid = valid && rule[key];
+		}
+
+		NSDictionary* action = AsDictionary(item[@"action"]);
+		NSString* indent = AsString(action[@"indent"]);
+		if(!valid || !indent || ![@[ @"none", @"indent", @"indentOutdent", @"outdent" ] containsObject:indent])
+			continue;
+
+		NSMutableDictionary* convertedAction = [NSMutableDictionary dictionaryWithObject:indent forKey:@"indent"];
+		convertedAction[@"appendText"] = AsString(action[@"appendText"]);
+		if([action[@"removeText"] isKindOfClass:NSNumber.class])
+			convertedAction[@"removeText"] = @(std::clamp<NSInteger>([action[@"removeText"] integerValue], 0, 1000));
+		rule[@"action"] = convertedAction;
+		[res addObject:rule];
+	}
+	return res;
+}
+
 static NSDictionary* SettingsFromConfiguration (NSDictionary* config)
 {
 	NSMutableDictionary* res = [NSMutableDictionary dictionary];
@@ -420,6 +455,10 @@ static NSDictionary* SettingsFromConfiguration (NSDictionary* config)
 	NSDictionary* indentation = AsDictionary(config[@"indentationRules"]);
 	for(NSString* key in @[ @"increaseIndentPattern", @"decreaseIndentPattern", @"indentNextLinePattern", @"unIndentedLinePattern" ])
 		res[key] = PatternFromConfiguration(indentation[key]);
+
+	NSArray* onEnterRules = OnEnterRules(config);
+	if(onEnterRules.count)
+		res[@"onEnterRules"] = onEnterRules;
 
 	[res addEntriesFromDictionary:FoldingSettings(config)];
 	return res;
@@ -774,6 +813,8 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 		}
 
 		NSDictionary* settings = SettingsFromConfiguration(config);
+		if(NSUInteger count = AsArray(config[@"onEnterRules"]).count - AsArray(settings[@"onEnterRules"]).count)
+			[conversion.mutableProblems addObject:[NSString stringWithFormat:@"The language configuration for %@ has %lu “on enter” rule%s that TextMate can’t use.", languageId, count, count == 1 ? "" : "s"]];
 		if(!settings.count)
 			continue;
 
