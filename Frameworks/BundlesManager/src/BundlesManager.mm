@@ -164,7 +164,17 @@ static NSString* SafeBasename (NSString* name)
 
 - (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
 {
-	InstallVSCodeExtensions(somePaths, VSCodeBundlesDirectory(), ^(NSArray<NSString*>* installedPaths){
+	[self installVSCodeExtensionsAtPaths:somePaths expectedIdentifier:nil completionHandler:callback];
+}
+
+- (void)installVSCodeExtensionAtPath:(NSString*)aPath withIdentifier:(NSString*)anIdentifier completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
+{
+	[self installVSCodeExtensionsAtPaths:@[ aPath ] expectedIdentifier:anIdentifier completionHandler:callback];
+}
+
+- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths expectedIdentifier:(NSString*)anIdentifier completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
+{
+	InstallVSCodeExtensions(somePaths, anIdentifier, VSCodeBundlesDirectory(), ^(NSArray<NSString*>* installedPaths){
 		if(installedPaths.count)
 		{
 			[self reloadPath:VSCodeBundlesDirectory()];

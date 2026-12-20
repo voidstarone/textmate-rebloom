@@ -18,7 +18,8 @@ BOOL InstallVSCodeBundle (NSString* bundlePath, NSString* destinationPath, NSErr
 
 // Converts extensions (vsix archives or unpacked folders) to bundles, and after asking
 // the user, installs them in ‘bundlesDirectory’. Call on the main thread, which is also
-// where the handler gets the paths of the installed bundles.
-void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* bundlesDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths));
+// where the handler gets the paths of the installed bundles. An extension that should be
+// a certain one, as it was downloaded for that, is not accepted if it isn’t.
+void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* _Nullable expectedIdentifier, NSString* bundlesDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths));
 
 NS_ASSUME_NONNULL_END

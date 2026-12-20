@@ -87,20 +87,34 @@
 
 - (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)paths completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
 {
+	[self convertExtensionsWith:^(void(^handler)(NSArray<Bundle*>*)){
+		[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:paths completionHandler:handler];
+	} completionHandler:callback];
+}
+
+- (void)installVSCodeExtensionAtPath:(NSString*)path withIdentifier:(NSString*)identifier completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
+{
+	[self convertExtensionsWith:^(void(^handler)(NSArray<Bundle*>*)){
+		[BundlesManager.sharedInstance installVSCodeExtensionAtPath:path withIdentifier:identifier completionHandler:handler];
+	} completionHandler:callback];
+}
+
+- (void)convertExtensionsWith:(void(^)(void(^handler)(NSArray<Bundle*>* installed)))install completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
+{
 	id token = [[NSObject alloc] init]; // shows as busy
 	[self willChangeValueForKey:@"bundlesBeingInstalled"];
 	[_bundlesBeingInstalled addObject:token];
 	[self didChangeValueForKey:@"bundlesBeingInstalled"];
 
 	self.installActivityText = @"Converting VS Code extensions…";
-	[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:paths completionHandler:^(NSArray<Bundle*>* installed){
+	install(^(NSArray<Bundle*>* installed){
 		self.installActivityText = installed.count == 0 ? nil : (installed.count == 1 ? [NSString stringWithFormat:@"Installed ‘%@’ extension.", installed.firstObject.name] : [NSString stringWithFormat:@"Installed %lu VS Code extensions.", installed.count]);
 
 		[self willChangeValueForKey:@"bundlesBeingInstalled"];
 		[_bundlesBeingInstalled removeObject:token];
 		[self didChangeValueForKey:@"bundlesBeingInstalled"];
 		callback(installed);
-	}];
+	});
 }
 
 - (void)uninstallBundle:(Bundle*)bundle

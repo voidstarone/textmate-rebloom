@@ -85,7 +85,7 @@ static NSString* Unpack (NSString* archive, NSString* folder, NSError** error)
 	return [folder stringByAppendingPathComponent:@"extension"];
 }
 
-static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* paths, NSString* temporaryDirectory, NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* scopeProviders)
+static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* paths, NSString* expectedIdentifier, NSString* temporaryDirectory, NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* scopeProviders)
 {
 	NSMutableArray* res = [NSMutableArray array];
 	NSMutableSet* identifiers = [NSMutableSet set];
@@ -100,6 +100,11 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 			BOOL isArchive     = [path.pathExtension.lowercaseString isEqualToString:@"vsix"];
 			NSString* folder   = isArchive ? Unpack(path, unpacked, &error) : path;
 			candidate.extension = folder ? [VSCodeExtension extensionWithFolder:folder error:&error] : nil;
+			if(candidate.extension && expectedIdentifier && ![candidate.extension.identifier isEqualToString:expectedIdentifier])
+			{
+				error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:@{ NSLocalizedDescriptionKey: [NSString stringWithFormat:@"This is not the expected extension, but “%@”.", candidate.extension.identifier] }];
+				candidate.extension = nil;
+			}
 
 			if(VSCodeExtension* extension = candidate.extension)
 			{
@@ -226,7 +231,7 @@ BOOL InstallVSCodeBundle (NSString* bundlePath, NSString* destinationPath, NSErr
 	return [NSFileManager.defaultManager replaceItemAtURL:[NSURL fileURLWithPath:destinationPath isDirectory:YES] withItemAtURL:[NSURL fileURLWithPath:bundlePath isDirectory:YES] backupItemName:nil options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error];
 }
 
-void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* bundlesDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths))
+void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* expectedIdentifier, NSString* bundlesDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths))
 {
 	NSFileManager* fm = NSFileManager.defaultManager;
 	NSURL* bundlesURL = [NSURL fileURLWithPath:bundlesDirectory isDirectory:YES];
@@ -244,7 +249,7 @@ void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* bundlesDirect
 
 	NSMutableDictionary* scopeProviders = InstalledScopeProviders();
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		NSArray<VSCodeInstallCandidate*>* candidates = ConvertExtensions(paths, temporaryURL.path, scopeProviders);
+		NSArray<VSCodeInstallCandidate*>* candidates = ConvertExtensions(paths, expectedIdentifier, temporaryURL.path, scopeProviders);
 		dispatch_async(dispatch_get_main_queue(), ^{
 			NSArray<VSCodeInstallCandidate*>* installable = [candidates filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(VSCodeInstallCandidate* candidate, NSDictionary*){
 				return candidate.isInstallable;

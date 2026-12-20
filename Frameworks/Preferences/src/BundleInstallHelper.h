@@ -11,6 +11,8 @@
 
 - (void)clearInstallActivity; // unless busy
 - (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)paths completionHandler:(void(^)(NSArray<Bundle*>* installed))callback;
+// One downloaded to be the extension with the identifier.
+- (void)installVSCodeExtensionAtPath:(NSString*)path withIdentifier:(NSString*)identifier completionHandler:(void(^)(NSArray<Bundle*>* installed))callback;
 @end
 
 @interface Bundle (BundleInstallHelper)
