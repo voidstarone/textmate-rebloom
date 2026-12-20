@@ -277,3 +277,25 @@ void test_vscode_grammar_with_scope_in_use ()
 		bundles::set_language_choices({ });
 	});
 }
+
+void test_vscode_grammar_with_other_scope_for_the_language ()
+{
+	test::jail_t jail;
+	jail.set_content("ext/package.json", "{ \"name\": \"Scss\", \"publisher\": \"Test\", \"engines\": { \"vscode\": \"*\" }, \"contributes\": { "
+		"\"languages\": [ { \"id\": \"scss\", \"extensions\": [ \".scss\" ] }, { \"id\": \"bar\" }, { \"id\": \"baz\" } ], "
+		"\"grammars\": [ { \"language\": \"scss\", \"scopeName\": \"source.my-scss\", \"path\": \"g.json\" }, "
+		"{ \"language\": \"bar\", \"scopeName\": \"source.shared\", \"path\": \"g.json\" }, { \"language\": \"baz\", \"scopeName\": \"source.shared\", \"path\": \"g.json\" } ] } }");
+	jail.set_content("ext/g.json", "{ \"scopeName\": \"x\", \"patterns\": [ ] }");
+
+	VSCodeConversion* conversion = Convert(jail, @{ @"source.css.scss": [NSSet setWithObject:NSUUID.UUID], @"source.bar": [NSSet setWithObject:NSUUID.UUID] });
+	OAK_ASSERT([conversion.disabledScopes isEqualToArray:@[ @"source.my-scss" ]]);
+	OAK_ASSERT([conversion.scopes isEqualToArray:@[ @"source.shared" ]]); // neither of its languages
+
+	std::string const path = jail.path("Bundles");
+	WithBundles({ path }, ^{
+		auto const languages = bundles::languages();
+		OAK_ASSERT_EQ(languages->with_scope("source.my-scss")->identifier, "source.css.scss");
+		OAK_ASSERT_EQ(languages->with_scope("source.shared")->identifier, "source.shared");
+		OAK_ASSERT(languages->with_scope("source.my-scss")->parser != nullptr); // there is no other
+	});
+}
