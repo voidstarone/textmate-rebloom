@@ -1,0 +1,241 @@
+--- a/src/regexec.c
++++ b/src/regexec.c
+@@ -180,6 +180,11 @@
+ #ifdef USE_SKIP_SEARCH
+   UChar* skip_search;
+ #endif
++  /* Dead ends, see memo_start() */
++  int            memo_state;
++  unsigned char* memo_ops;    /* for each operation, can it be recorded */
++  unsigned char* memo;        /* a bit for each operation and position */
++  const UChar*   memo_range;  /* right range it is valid for */
+ } MatchArg;
+ 
+ 
+@@ -1246,6 +1251,9 @@
+ 
+ #ifdef USE_RETRY_LIMIT
+ #define RETRY_IN_MATCH_ARG_INIT(msa,mpv) \
++  (msa).memo_state = MEMO_UNTRIED;\
++  (msa).memo_ops   = 0;\
++  (msa).memo       = 0;\
+   (msa).retry_limit_in_match  = (mpv)->retry_limit_in_match;\
+   (msa).retry_limit_in_search = (mpv)->retry_limit_in_search;\
+   (msa).retry_limit_in_search_counter = 0;
+@@ -1321,7 +1329,11 @@
+ #endif
+ #endif
+ 
+-#define MATCH_ARG_FREE(msa)  if ((msa).stack_p) xfree((msa).stack_p)
++#define MATCH_ARG_FREE(msa)  do {\
++  if ((msa).stack_p) xfree((msa).stack_p);\
++  if ((msa).memo_ops) xfree((msa).memo_ops);\
++  if ((msa).memo) xfree((msa).memo);\
++} while(0)
+ 
+ 
+ #define ALLOCA_PTR_NUM_LIMIT   50
+@@ -1386,6 +1398,11 @@
+   MatchStackLimit = size;
+   return 0;
+ }
++
++#ifndef MEMO_THRESHOLD
++#define MEMO_THRESHOLD  4096 /* backtracking steps before dead ends are recorded */
++#endif
++#define MEMO_MAX_SIZE  (64 * 1024 * 1024)
+ 
+ #ifdef USE_RETRY_LIMIT
+ 
+@@ -2855,8 +2872,161 @@
+   fprintf(DBGFP, "\n");\
+   fflush(DBGFP);\
+ } while (0)
++
++
++/*
++  Backtracking can try the same thing over and over, e.g. (a+)+$ takes 2^n steps
++  to fail for n times "a" and something else. After many steps, we therefore
++  record from where (operation and position in the string) we continued after
++  backtracking. Getting there again means that it failed, so it is skipped.
++
++  This needs that nothing else decides how the match continues. So it is not
++  done for patterns with back references, calls, etc., nor for counted and
++  empty-checked loops. What is in an atomic group or look-around is not
++  recorded, as backtracking there can also be the way to success.
++
++  The record stays valid for the other start positions of a search.
++*/
++#define MEMO_UNTRIED   0
++#define MEMO_ACTIVE    1
++#define MEMO_DISABLED  2
++
++static void
++memo_start(regex_t* reg, const UChar* str, const UChar* end,
++           const UChar* right_range, MatchArg* msa)
++{
++  unsigned int i, j, last, n = reg->ops_used;
++  size_t size;
++  unsigned char* ops;
++
++  msa->memo_state = MEMO_DISABLED;
++  if (OPTON_FIND_LONGEST(msa->options) || OPTON_FIND_NOT_EMPTY(msa->options) ||
++      OPTON_CALLBACK_EACH_MATCH(msa->options))
++    return;
+ 
++  size = (size_t )(end - str) + 1;
++  if (size > MEMO_MAX_SIZE / n * 8)
++    return;
+ 
++  ops = (unsigned char* )xmalloc(n);
++  if (IS_NULL(ops)) return;
++  xmemset(ops, 1, n);
++
++  for (i = 0; i < n; i++) {
++    switch (reg->ocs[i]) {
++    case OP_MARK:
++      if (ops[i] == 0) break; /* nested */
++      last = i;
++      for (j = i + 1; j < n; j++) {
++        if ((reg->ocs[j] == OP_CUT_TO_MARK &&
++             reg->ops[j].cut_to_mark.id == reg->ops[i].mark.id) ||
++            (reg->ocs[j] == OP_POP_TO_MARK &&
++             reg->ops[j].pop_to_mark.id == reg->ops[i].mark.id))
++          last = j;
++      }
++      if (last == i) goto unsuitable;
++      xmemset(ops + i, 0, last - i + 1);
++      break;
++
++    case OP_REPEAT:
++    case OP_REPEAT_NG:
++    case OP_REPEAT_INC:
++    case OP_REPEAT_INC_NG:
++    case OP_EMPTY_CHECK_START:
++    case OP_EMPTY_CHECK_END:
++    case OP_EMPTY_CHECK_END_MEMST:
++    case OP_MOVE:
++    case OP_STEP_BACK_START:
++    case OP_STEP_BACK_NEXT:
++    case OP_SAVE_VAL:
++    case OP_UPDATE_VAR:
++    case OP_CHECK_POSITION:
++      if (ops[i] != 0) goto unsuitable;
++      break;
++
++    case OP_BACKREF1:
++    case OP_BACKREF2:
++    case OP_BACKREF_N:
++    case OP_BACKREF_N_IC:
++    case OP_BACKREF_MULTI:
++    case OP_BACKREF_MULTI_IC:
++#ifdef USE_BACKREF_WITH_LEVEL
++    case OP_BACKREF_WITH_LEVEL:
++    case OP_BACKREF_WITH_LEVEL_IC:
++    case OP_BACKREF_CHECK_WITH_LEVEL:
++#endif
++    case OP_BACKREF_CHECK:
++#ifdef USE_CALL
++    case OP_MEM_END_PUSH_REC:
++    case OP_MEM_END_REC:
++    case OP_EMPTY_CHECK_END_MEMST_PUSH:
++    case OP_CALL:
++    case OP_RETURN:
++#endif
++#ifdef USE_CALLOUT
++    case OP_CALLOUT_CONTENTS:
++    case OP_CALLOUT_NAME:
++#endif
++      goto unsuitable;
++
++    default:
++      break;
++    }
++  }
++
++  msa->memo = (unsigned char* )calloc(n, size / 8 + 1);
++  if (IS_NULL(msa->memo)) goto unsuitable;
++  msa->memo_ops   = ops;
++  msa->memo_range = right_range;
++  msa->memo_state = MEMO_ACTIVE;
++  return;
++
++ unsuitable:
++  xfree(ops);
++}
++
++static unsigned long
++memo_slow_fail_after(MatchArg* msa, const UChar* right_range, unsigned long limit)
++{
++  if (msa->memo_state == MEMO_ACTIVE && msa->memo_range == right_range)
++    return 0;
++  if (limit == 0)
++    limit = ULONG_MAX;
++  return msa->memo_state == MEMO_UNTRIED && MEMO_THRESHOLD < limit ? MEMO_THRESHOLD : limit;
++}
++
++/* Returns 1 to skip where backtracking got to, 0 to continue there, or an error. */
++static __attribute__((noinline)) int
++slow_fail(regex_t* reg, const UChar* str, const UChar* end,
++          const UChar* right_range, MatchArg* msa, const Operation* p, const UChar* s,
++          unsigned long counter, unsigned long limit, unsigned long* slow_fail_after)
++{
++  size_t op, pos, index;
++
++  if (limit != 0 && counter >= limit)
++    return counter >= msa->retry_limit_in_match && msa->retry_limit_in_match != 0
++      ? ONIGERR_RETRY_LIMIT_IN_MATCH_OVER : ONIGERR_RETRY_LIMIT_IN_SEARCH_OVER;
++
++  if (msa->memo_state == MEMO_UNTRIED)
++    memo_start(reg, str, end, right_range, msa);
++  *slow_fail_after = memo_slow_fail_after(msa, right_range, limit);
++  if (*slow_fail_after != 0)
++    return 0;
++
++  if (p < reg->ops || p >= reg->ops + reg->ops_used) /* FinishCode */
++    return 0;
++  op = p - reg->ops;
++  if (msa->memo_ops[op] == 0)
++    return 0;
++
++  pos   = s - str;
++  index = op * (((size_t )(end - str) + 1) / 8 + 1) + pos / 8;
++  if ((msa->memo[index] & (1 << (pos % 8))) != 0)
++    return 1;
++  msa->memo[index] |= 1 << (pos % 8);
++  return 0;
++}
++
+ /* match data(str - end) from position (sstart). */
+ static int
+ match_at(regex_t* reg, const UChar* str, const UChar* end,
+@@ -2997,6 +3167,7 @@
+   unsigned long retry_limit_in_match;
+   unsigned long retry_in_match_counter;
+ #endif
++  unsigned long slow_fail_after; /* number of steps until slow_fail() is needed */
+ #ifdef USE_CALLOUT
+   int of;
+ #endif
+@@ -3074,6 +3245,7 @@
+ #ifdef USE_RETRY_LIMIT
+   retry_in_match_counter = 0;
+ #endif
++  slow_fail_after = memo_slow_fail_after(msa, in_right_range, retry_limit_in_match);
+ 
+   BYTECODE_INTERPRETER_START {
+     CASE_OP(END)
+@@ -4468,7 +4640,12 @@
+       STACK_POP;
+       p = stk->u.state.pcode;
+       s = stk->u.state.pstr;
+-      CHECK_RETRY_LIMIT_IN_MATCH;
++      if (++retry_in_match_counter >= slow_fail_after) {
++        n = slow_fail(reg, str, end, in_right_range, msa, p, s,
++                      retry_in_match_counter, retry_limit_in_match, &slow_fail_after);
++        if (n < 0) MATCH_AT_ERROR_RETURN(n);
++        if (n > 0) goto fail;
++      }
+       JUMP_OUT;
+ 
+     DEFAULT_OP
