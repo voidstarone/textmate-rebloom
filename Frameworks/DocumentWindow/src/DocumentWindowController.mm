@@ -168,6 +168,7 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 - (void)makeTextViewFirstResponder:(id)sender;
 
 - (void)fileBrowser:(FileBrowserViewController*)fileBrowser openURLs:(NSArray*)someURLs;
+- (void)fileBrowser:(FileBrowserViewController*)fileBrowser openURLsInOtherPane:(NSArray<NSURL*>*)someURLs;
 - (void)fileBrowser:(FileBrowserViewController*)fileBrowser closeURL:(NSURL*)anURL;
 
 - (void)takeNewTabIndexFrom:(id)sender;   // used by newDocumentInTab:
@@ -1729,7 +1730,10 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	return !self.textView || textView == self.textView;
 }
 
-- (void)textView:(OakTextView*)textView showDocumentInOtherPane:(OakDocument*)document andSelect:(NSString*)selection
+// For showing a document in a pane that may not exist yet: one that fails to load
+// must not leave an empty pane. The panes can change while it loads, so the block
+// should look them up.
+- (void)loadDocument:(OakDocument*)document thenPerform:(void(^)(void))block
 {
 	[document loadModalForWindow:self.window completionHandler:^(OakDocumentIOResult result, NSString* errorMessage, oak::uuid_t const& filterUUID){
 		if(result != OakDocumentIOResultSuccess)
@@ -1741,18 +1745,57 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			return;
 		}
 
-		// The pane may have closed while the document was loading.
-		if(EditorPane* sourcePane = [self.editorSplitView paneForTextView:textView])
+		block();
+		[document close];
+	}];
+}
+
+- (void)textView:(OakTextView*)textView showDocumentInOtherPane:(OakDocument*)document andSelect:(NSString*)selection
+{
+	[self loadDocument:document thenPerform:^{
+		EditorPane* const sourcePane = [self.editorSplitView paneForTextView:textView];
+		if(!sourcePane)
+			return; // it closed
+
+		[self activatePane:[self.editorSplitView paneBesides:sourcePane] ?: [self addPane]];
+
+		document.selection = selection;
+		if([self.tabs containsObject:document])
+				self.selectedTabIndex = [self.tabs indexOfObject:document];
+		else	[self insertDocuments:@[ document ] atIndex:self.selectedTabIndex + 1 selecting:document andClosing:nil];
+		[self openAndSelectDocument:document activate:YES];
+	}];
+}
+
+// A window without documents, or with only an unused untitled one, has nothing to
+// show beside new ones: they go in its sole pane.
+- (BOOL)hasNothingToSplit
+{
+	return self.editorSplitView.panes.count == 1 && (self.tabs.count == 0 || self.tabs.count == 1 && self.disposableDocument);
+}
+
+// Opens all in the pane beside the active one, which becomes the active one, and selects the last.
+- (void)openPathsInOtherPane:(NSArray<NSString*>*)paths
+{
+	if(paths.count == 0)
+		return;
+
+	OakDocument* const document = [OakDocumentController.sharedInstance documentWithPath:paths.lastObject];
+	[self loadDocument:document thenPerform:^{
+		if(!self.hasNothingToSplit)
 		{
+			EditorPane* const sourcePane = self.activePane;
 			[self activatePane:[self.editorSplitView paneBesides:sourcePane] ?: [self addPane]];
 
-			document.selection = selection;
-			if([self.tabs containsObject:document])
-					self.selectedTabIndex = [self.tabs indexOfObject:document];
-			else	[self insertDocuments:@[ document ] atIndex:self.selectedTabIndex + 1 selecting:document andClosing:nil];
-			[self openAndSelectDocument:document activate:YES];
+			// A document shown in both panes starts at the same place, as with Show Split Editor.
+			if([sourcePane.documentView.document isEqual:document] && ![self.tabs containsObject:document])
+				document.selection = sourcePane.textView.selectionString;
 		}
-		[document close];
+
+		NSMutableArray<NSDictionary*>* items = [NSMutableArray array];
+		for(NSString* path in paths)
+			[items addObject:@{ @"path": path }];
+		[self openItems:items closingOtherTabs:NO activate:YES];
 	}];
 }
 
@@ -2730,6 +2773,17 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			[items addObject:@{ @"path": [url path] }];
 	}
 	[self openItems:items closingOtherTabs:OakIsAlternateKeyOrMouseEvent() activate:YES];
+}
+
+- (void)fileBrowser:(FileBrowserViewController*)fileBrowser openURLsInOtherPane:(NSArray<NSURL*>*)someURLs
+{
+	NSMutableArray<NSString*>* paths = [NSMutableArray array];
+	for(NSURL* url in someURLs)
+	{
+		if(url.isFileURL)
+			[paths addObject:url.path];
+	}
+	[self openPathsInOtherPane:paths];
 }
 
 - (void)fileBrowser:(FileBrowserViewController*)fileBrowser closeURL:(NSURL*)anURL

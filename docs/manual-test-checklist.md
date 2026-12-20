@@ -81,6 +81,13 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   browser, terminal and HTML output shown, and the line between them drags.
   Each has its own tab bar: select, close, reorder and drag tabs between them.
   Closing a pane's last tab closes the pane; Hide Split Editor keeps its tabs.
+- [ ] **Open in the other pane.** ⌥-click a file in the file browser: it opens in
+  a second pane, which gets the focus. ⌥-click another: it opens in the first
+  one, and so on. An ⌥-double-click opens the file once. With several files
+  selected, right-click one and choose Open in Other Pane: all open in the same
+  pane, the clicked one selected. ⌥-click the name of a selected file: it is
+  opened, not renamed. ⌥-drag still copies a file, ⌥-clicking a triangle still
+  expands all levels, and ⌥-double-clicking a package shows its contents.
 - [ ] **Symbol context menu.** Right-click a name, also in the pane without
   focus: the caret moves there and the menu starts with Jump to Definition.
   Try each item, including Refactor ▸ Rename…. Right-click in blank space, and
