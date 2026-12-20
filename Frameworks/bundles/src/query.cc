@@ -1,4 +1,5 @@
 #include "query.h"
+#include "languages.h"
 #include <text/ctype.h>
 #include <text/parse.h>
 #include <text/trim.h>
@@ -9,6 +10,7 @@ namespace bundles
 {
 	static std::vector<item_ptr> AllItems;
 	static std::map< oak::uuid_t, std::vector<oak::uuid_t> > AllMenus;
+	static language_choices_t LanguageChoices;
 	static oak::callbacks_t<callback_t, true> Callbacks;
 
 	void add_callback (callback_t* cb)    { Callbacks.add(cb); }
@@ -17,11 +19,6 @@ namespace bundles
 	static bool is_deleted (item_ptr item)
 	{
 		return item->deleted() || item->bundle() && item->bundle()->deleted();
-	}
-
-	static bool is_disabled (item_ptr item)
-	{
-		return item->disabled() || item->bundle() && item->bundle()->disabled();
 	}
 
 	namespace
@@ -37,7 +34,7 @@ namespace bundles
 				std::multimap<std::string, item_ptr>& res = _cache[field];
 				for(auto const& item : AllItems)
 				{
-					if(is_deleted(item) || is_disabled(item))
+					if(is_deleted(item) || !is_switchable(item)) // whether it is on depends on the scope
 						continue;
 					for(auto const& value : item->values_for_field(field))
 						res.emplace(value, item);
@@ -91,6 +88,14 @@ namespace bundles
 				return it != _uuids.end() ? it->second : item_ptr();
 			}
 
+			languages_ptr languages ()
+			{
+				std::lock_guard<std::recursive_mutex> lock(_cache_mutex);
+				if(!_languages)
+					_languages = std::make_shared<languages_t>(AllItems, LanguageChoices);
+				return _languages;
+			}
+
 			std::recursive_mutex& mutex ()
 			{
 				return _cache_mutex;
@@ -102,6 +107,7 @@ namespace bundles
 				_cache.clear();
 				_menus.clear();
 				_uuids.clear();
+				_languages.reset();
 			}
 
 		private:
@@ -135,6 +141,7 @@ namespace bundles
 			std::map< std::string, std::multimap<std::string, item_ptr> > _cache;
 			std::map< oak::uuid_t, std::vector<item_ptr> > _menus;
 			std::map< oak::uuid_t, item_ptr > _uuids;
+			languages_ptr _languages;
 		};
 
 		static cache_t& cache ()
@@ -200,13 +207,44 @@ namespace bundles
 		}
 	}
 
+	// =============
+	// = Languages =
+	// =============
+
+	languages_ptr languages ()
+	{
+		return cache().languages();
+	}
+
+	language_choices_t const& language_choices ()
+	{
+		return LanguageChoices;
+	}
+
+	void set_language_choices (language_choices_t const& choices)
+	{
+		if(choices == LanguageChoices)
+			return;
+		Callbacks(&callback_t::bundles_will_change);
+		LanguageChoices = choices;
+		cache().clear();
+		Callbacks(&callback_t::bundles_did_change);
+	}
+
+	bool is_on (item_ptr const& item, scope::context_t const& scope)
+	{
+		return languages()->is_on(item, scope);
+	}
+
 	// ===================
 	// = Query Functions =
 	// ===================
 
-	static void search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<double, item_ptr>& ordered);
+	typedef std::pair<double, bool> rank_t; // of the selector, and for the same whether it is preferred
 
-	static void resolve_proxy (item_ptr item, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, std::multimap<double, item_ptr>& ordered)
+	static void search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<rank_t, item_ptr>& ordered);
+
+	static void resolve_proxy (item_ptr item, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, std::multimap<rank_t, item_ptr>& ordered)
 	{
 		std::string actionClass;
 		if(plist::get_key_path(item->plist(), "content", actionClass))
@@ -221,38 +259,42 @@ namespace bundles
 		}
 	}
 
-	static void cache_search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<double, item_ptr>& ordered)
+	static void cache_search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<rank_t, item_ptr>& ordered)
 	{
 		std::lock_guard<std::recursive_mutex> lock(cache().mutex());
+		languages_ptr const languages = cache().languages();
 		std::multimap<std::string, item_ptr> const& values = cache().fetch(field);
 		foreach(pair, values.lower_bound(value), field == kFieldSemanticClass ? values.lower_bound(value + "/") : values.upper_bound(value)) // Since kFieldSemanticClass is a prefix match we want lower bound of the first item after the last possible prefix (which would be “value.zzzzz…” → “value/”).
 		{
-			if(auto rank = pair->second->does_match(field, value, scope, kind, bundle))
+			auto rank = pair->second->does_match(field, value, scope, kind, bundle);
+			if(rank && languages->is_on(pair->second, scope))
 			{
 				if(pair->second->kind() == kItemTypeProxy && resolveProxyItems)
 						resolve_proxy(pair->second, scope, kind, bundle, includeDisabledItems, ordered);
-				else	ordered.emplace(*rank, pair->second);
+				else	ordered.emplace(rank_t(*rank, languages->is_preferred(pair->second, scope)), pair->second);
 			}
 		}
 	}
 
-	static void linear_search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<double, item_ptr>& ordered)
+	static void linear_search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<rank_t, item_ptr>& ordered)
 	{
+		languages_ptr const languages = cache().languages();
 		for(auto const& item : AllItems)
 		{
-			if(is_deleted(item) || !includeDisabledItems && is_disabled(item))
+			if(is_deleted(item))
 				continue;
 
-			if(auto rank = item->does_match(field, value, scope, kind, bundle))
+			auto rank = item->does_match(field, value, scope, kind, bundle);
+			if(rank && (includeDisabledItems || languages->is_on(item, scope)))
 			{
 				if(item->kind() == kItemTypeProxy && resolveProxyItems)
 						resolve_proxy(item, scope, kind, bundle, includeDisabledItems, ordered);
-				else	ordered.emplace(*rank, item);
+				else	ordered.emplace(rank_t(*rank, languages->is_preferred(item, scope)), item);
 			}
 		}
 	}
 
-	static void search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<double, item_ptr>& ordered)
+	static void search (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool includeDisabledItems, bool resolveProxyItems, std::multimap<rank_t, item_ptr>& ordered)
 	{
 		static auto const CachedFields = new std::set<std::string>{ kFieldKeyEquivalent, kFieldTabTrigger, kFieldSemanticClass, kFieldGrammarScope, kFieldSettingName };
 		if(!includeDisabledItems && !bundle && CachedFields->find(field) != CachedFields->end())
@@ -262,11 +304,20 @@ namespace bundles
 
 	std::vector<item_ptr> query (std::string const& field, std::string const& value, scope::context_t const& scope, int kind, oak::uuid_t const& bundle, bool filter, bool includeDisabledItems, bool resolveProxyItems)
 	{
-		std::multimap<double, item_ptr> ordered;
+		// The language’s parser, also when its root scope is another name for the same
+		if(field == kFieldGrammarScope && (kind & kItemTypeGrammar) && !bundle && !includeDisabledItems)
+		{
+			languages_ptr const languages = cache().languages();
+			language_t const* language = languages->with_scope(value);
+			if(language && language->parser && language->parser->does_match(kFieldAny, NULL_STR, scope, kind, bundle))
+				return { language->parser };
+		}
+
+		std::multimap<rank_t, item_ptr> ordered;
 		search(field, value, scope, kind, bundle, includeDisabledItems, resolveProxyItems, ordered);
 
 		std::vector<item_ptr> res;
-		for(std::multimap<double, item_ptr>::reverse_iterator it = ordered.rbegin(); it != ordered.rend() && (!filter || it->first == ordered.rbegin()->first); ++it)
+		for(std::multimap<rank_t, item_ptr>::reverse_iterator it = ordered.rbegin(); it != ordered.rend() && (!filter || it->first.first == ordered.rbegin()->first.first); ++it)
 			res.push_back(it->second);
 		return res;
 	}
@@ -295,9 +346,10 @@ namespace bundles
 	{
 		std::lock_guard<std::recursive_mutex> lock(cache().mutex());
 		std::vector<item_ptr> res;
+		languages_ptr const languages = cache().languages();
 		for(auto const& item : cache().menu(_uuid))
 		{
-			if(is_deleted(item) || !includeDisabledItems && is_disabled(item))
+			if(is_deleted(item) || !includeDisabledItems && !languages->is_on(item, scope::wildcard))
 				continue;
 			res.push_back(item);
 		}

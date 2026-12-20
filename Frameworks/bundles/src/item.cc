@@ -19,6 +19,7 @@ namespace bundles
 
 	std::string const kFieldIsDelta                  = "isDelta";
 	std::string const kFieldIsDisabled               = "isDisabled";
+	std::string const kFieldIsOffByDefault           = "isOffByDefault";
 	std::string const kFieldIsDeleted                = "isDeleted";
 	std::string const kFieldHideFromUser             = "hideFromUser";
 
@@ -33,6 +34,7 @@ namespace bundles
 	std::string const kFieldGrammarFirstLineMatch    = "firstLineMatch";
 	std::string const kFieldGrammarScope             = "scopeName";
 	std::string const kFieldGrammarInjectionSelector = "injectionSelector";
+	std::string const kFieldLanguageScope            = "languageScope";
 	std::string const kFieldSettingName              = "settings";              // dictionary
 
 	std::string const kFieldRequiredItems            = "require";
@@ -45,7 +47,7 @@ namespace bundles
 	// = item_t =
 	// ==========
 
-	item_t::item_t (oak::uuid_t const& uuid, item_ptr bundleItem, kind_t kind, bool local) : _deleted(false), _disabled(false), _hidden_from_user(false), _local(local), _uuid(uuid), _bundle(bundleItem), _kind(kind)
+	item_t::item_t (oak::uuid_t const& uuid, item_ptr bundleItem, kind_t kind, bool local) : _deleted(false), _disabled(false), _off_by_default(false), _hidden_from_user(false), _local(local), _uuid(uuid), _bundle(bundleItem), _kind(kind)
 	{
 	}
 
@@ -68,6 +70,7 @@ namespace bundles
 
 		// reset
 		_disabled         = false;
+		_off_by_default   = false;
 		_deleted          = false;
 		_hidden_from_user = false;
 		_scope_selector   = scope::selector_t();
@@ -77,7 +80,7 @@ namespace bundles
 
 		for(auto const& pair : plist)
 		{
-			static std::set<std::string> const stringKeys     = { kFieldName, kFieldKeyEquivalent, kFieldTabTrigger, kFieldScopeSelector, kFieldSemanticClass, kFieldContentMatch, kFieldGrammarFirstLineMatch, kFieldGrammarScope, kFieldGrammarInjectionSelector };
+			static std::set<std::string> const stringKeys     = { kFieldName, kFieldKeyEquivalent, kFieldTabTrigger, kFieldScopeSelector, kFieldSemanticClass, kFieldContentMatch, kFieldGrammarFirstLineMatch, kFieldGrammarScope, kFieldGrammarInjectionSelector, kFieldLanguageScope };
 			static std::set<std::string> const arrayKeys      = { kFieldDropExtension, kFieldGrammarExtension };
 
 			if(pair.first == kFieldScopeSelector)
@@ -131,6 +134,10 @@ namespace bundles
 			else if(pair.first == kFieldIsDisabled)
 			{
 				_disabled = plist::is_true(pair.second);
+			}
+			else if(pair.first == kFieldIsOffByDefault)
+			{
+				_off_by_default = plist::is_true(pair.second);
 			}
 			else if(pair.first == kFieldIsDeleted)
 			{

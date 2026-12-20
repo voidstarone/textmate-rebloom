@@ -51,16 +51,39 @@ _InputIter first_n_lines (_InputIter const& first, _InputIter const& last, size_
 	return eol;
 }
 
+// Files keep being recognized when another parser is chosen for their language
+static std::vector<std::pair<bundles::item_ptr, bundles::item_ptr>> grammars_not_in_use ()
+{
+	std::vector<std::pair<bundles::item_ptr, bundles::item_ptr>> res; // (grammar, the one in use for its language)
+	bundles::languages_ptr const languages = bundles::languages();
+	for(auto const& language : languages->all())
+	{
+		for(auto const& parser : language.parsers)
+		{
+			if(language.parser && language.parser != parser && bundles::is_switchable(parser))
+				res.emplace_back(parser, language.parser);
+		}
+	}
+	return res;
+}
+
 static std::vector<bundles::item_ptr> grammars_for_path (std::string const& path)
 {
 	std::multimap<ssize_t, bundles::item_ptr> ordering;
-	for(auto const& item : bundles::query(bundles::kFieldAny, NULL_STR, scope::wildcard, bundles::kItemTypeGrammar))
-	{
-		for(auto const& ext : item->values_for_field(bundles::kFieldGrammarExtension))
+	auto add = [&](bundles::item_ptr const& grammar, bundles::item_ptr const& inUse){
+		for(auto const& ext : grammar->values_for_field(bundles::kFieldGrammarExtension))
 		{
 			if(ssize_t rank = path::rank(path, ext))
-				ordering.emplace(-rank, item);
+				ordering.emplace(-rank, inUse);
 		}
+	};
+
+	for(auto const& item : bundles::query(bundles::kFieldAny, NULL_STR, scope::wildcard, bundles::kItemTypeGrammar))
+		add(item, item);
+	if(ordering.empty())
+	{
+		for(auto const& [grammar, inUse] : grammars_not_in_use())
+			add(grammar, inUse);
 	}
 	return ordering.empty() ? std::vector<bundles::item_ptr>() : std::vector<bundles::item_ptr>{ ordering.begin()->second };
 }

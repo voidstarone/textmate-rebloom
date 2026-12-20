@@ -17,6 +17,7 @@ namespace bundles
 	extern std::string const kFieldName;
 	extern std::string const kFieldUUID;
 	extern std::string const kFieldIsDisabled;
+	extern std::string const kFieldIsOffByDefault; // disabled only as other bundles have it, see languages.h
 	extern std::string const kFieldHideFromUser;
 
 	extern std::string const kFieldKeyEquivalent;
@@ -30,6 +31,7 @@ namespace bundles
 	extern std::string const kFieldGrammarFirstLineMatch;
 	extern std::string const kFieldGrammarScope;
 	extern std::string const kFieldGrammarInjectionSelector;
+	extern std::string const kFieldLanguageScope;  // root scope other grammars have for the same language
 	extern std::string const kFieldSettingName;
 
 	extern std::string const kFieldAny;
@@ -57,6 +59,7 @@ namespace bundles
 		kind_t kind () const;
 
 		bool disabled () const         { return _disabled; }
+		bool off_by_default () const   { return _off_by_default; }
 		bool hidden_from_user () const { return _hidden_from_user; }
 		bool deleted () const          { return _deleted; }
 		bool local () const            { return _local; }
@@ -98,6 +101,7 @@ namespace bundles
 
 		bool _deleted;
 		bool _disabled;
+		bool _off_by_default;
 		bool _hidden_from_user; // not shown in menus
 		bool _local; // if in ~/Library/…
 

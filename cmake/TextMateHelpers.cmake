@@ -156,3 +156,23 @@ function(textmate_add_tests FRAMEWORK_TARGET)
   target_include_directories(${_test_target} PRIVATE "${CMAKE_SOURCE_DIR}/Shared/include")
   add_test(NAME ${FRAMEWORK_TARGET} COMMAND ${_test_target})
 endfunction()
+
+# A suite of its own for a test file in serial-tests/, run one test at a time.
+# For tests changing state the process shares, such as the bundle index.
+function(textmate_add_serial_tests FRAMEWORK_TARGET SUITE SOURCE)
+  if(NOT BUILD_TESTING)
+    return()
+  endif()
+  set(_source "${CMAKE_CURRENT_SOURCE_DIR}/serial-tests/${SOURCE}")
+  get_filename_component(_extension "${SOURCE}" EXT)
+  set(_runner "${CMAKE_CURRENT_BINARY_DIR}/${SUITE}_runner${_extension}")
+  add_custom_command(
+    OUTPUT "${_runner}"
+    COMMAND "${CMAKE_SOURCE_DIR}/bin/gen_test" "${_source}" > "${_runner}"
+    DEPENDS "${_source}" "${CMAKE_SOURCE_DIR}/bin/gen_test"
+    COMMENT "gen_test: ${SUITE}")
+  add_executable(${SUITE}_tests "${_runner}")
+  target_link_libraries(${SUITE}_tests PRIVATE ${FRAMEWORK_TARGET} ${TEXTMATE_DEBUG_LIBS})
+  target_include_directories(${SUITE}_tests PRIVATE "${CMAKE_SOURCE_DIR}/Shared/include" "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME ${SUITE} COMMAND ${SUITE}_tests --no-parallel)
+endfunction()

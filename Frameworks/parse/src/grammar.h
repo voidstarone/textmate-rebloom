@@ -55,6 +55,7 @@ namespace parse
 		std::vector<std::pair<scope::selector_t, rule_ptr>> injection_grammars ();
 
 		void bundles_did_change ();
+		bool other_grammars_did_change () const;
 
 		bundles::item_ptr _item;
 		plist::dictionary_t _plist;
@@ -62,6 +63,8 @@ namespace parse
 		oak::callbacks_t<callback_t> _callbacks;
 		rule_ptr _rule;
 		std::map<std::string, rule_ptr> _grammars;
+		std::map<std::string, oak::uuid_t> _included; // scope → grammar, nil if there was none
+		std::vector<oak::uuid_t> _injected;
 		// Rules replaced by set_item(): a parse already queued holds raw pointers into them.
 		std::vector<rule_ptr> _retired;
 		std::mutex _mutex;

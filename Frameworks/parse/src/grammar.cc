@@ -206,30 +206,45 @@ namespace parse
 		}
 	}
 
+	static bundles::item_ptr grammar_for_scope (std::string const& scope)
+	{
+		auto const items = bundles::query(bundles::kFieldGrammarScope, scope, scope::wildcard, bundles::kItemTypeGrammar);
+		return items.empty() ? bundles::item_ptr() : items.front();
+	}
+
+	// Those for documents with this root scope
+	static std::vector<bundles::item_ptr> injections_for_scope (std::string const& scope)
+	{
+		std::vector<bundles::item_ptr> res;
+		for(auto const& item : bundles::query(bundles::kFieldAny, NULL_STR, scope::wildcard, bundles::kItemTypeGrammar))
+		{
+			if(item->value_for_field(bundles::kFieldGrammarInjectionSelector) != NULL_STR && bundles::is_on(item, scope))
+				res.push_back(item);
+		}
+		return res;
+	}
+
 	rule_ptr grammar_t::find_grammar (std::string const& scope, rule_ptr const& base)
 	{
 		auto it = _grammars.find(scope);
 		if(it != _grammars.end())
 			return it->second;
-		for(auto item : bundles::query(bundles::kFieldGrammarScope, scope, scope::wildcard, bundles::kItemTypeGrammar))
-			return add_grammar(scope, item->plist(), base);
-		return rule_ptr();
+		bundles::item_ptr item = grammar_for_scope(scope);
+		_included[scope] = item ? item->uuid() : oak::uuid_t();
+		return item ? add_grammar(scope, item->plist(), base) : rule_ptr();
 	}
 
 	std::vector<std::pair<scope::selector_t, rule_ptr>> grammar_t::injection_grammars ()
 	{
 		std::vector<std::pair<scope::selector_t, rule_ptr>> res;
-		for(auto item : bundles::query(bundles::kFieldAny, NULL_STR, scope::wildcard, bundles::kItemTypeGrammar))
+		for(auto const& item : injections_for_scope(_item->value_for_field(bundles::kFieldGrammarScope)))
 		{
-			std::string injectionSelector = item->value_for_field(bundles::kFieldGrammarInjectionSelector);
-			if(injectionSelector != NULL_STR)
+			_injected.push_back(item->uuid());
+			if(rule_ptr grammar = convert_plist(item->plist()))
 			{
-				if(rule_ptr grammar = convert_plist(item->plist()))
-				{
-					setup_includes(grammar, grammar, grammar, rule_stack_t(grammar.get()));
-					setup_injections(grammar.get());
-					res.emplace_back(injectionSelector, grammar);
-				}
+				setup_includes(grammar, grammar, grammar, rule_stack_t(grammar.get()));
+				setup_injections(grammar.get());
+				res.emplace_back(item->value_for_field(bundles::kFieldGrammarInjectionSelector), grammar);
 			}
 		}
 		return res;
@@ -271,6 +286,8 @@ namespace parse
 			for(auto const& pair : _grammars)
 				_retired.push_back(pair.second);
 			_grammars.clear();
+			_included.clear();
+			_injected.clear();
 
 			_item  = item;
 			_plist = item->plist();
@@ -303,8 +320,24 @@ namespace parse
 	void grammar_t::bundles_did_change ()
 	{
 		bundles::item_ptr newItem = bundles::lookup(uuid());
-		if(newItem && !plist::equal(_plist, newItem->plist())) // FIXME this is a kludge, ideally we should register as callback for the bundle item (when that is supported)
+		if(!newItem || !bundles::is_on(newItem, scope::wildcard)) // another may be used for the language now
+			newItem = grammar_for_scope(_item->value_for_field(bundles::kFieldGrammarScope)) ?: newItem;
+
+		if(newItem && (newItem->uuid() != uuid() || !plist::equal(_plist, newItem->plist()) || other_grammars_did_change())) // FIXME this is a kludge, ideally we should register as callback for the bundle item (when that is supported)
 			set_item(newItem);
+	}
+
+	bool grammar_t::other_grammars_did_change () const
+	{
+		for(auto const& pair : _included)
+		{
+			bundles::item_ptr item = grammar_for_scope(pair.first);
+			if(pair.second != (item ? item->uuid() : oak::uuid_t()))
+				return true;
+		}
+
+		auto const injections = injections_for_scope(_item->value_for_field(bundles::kFieldGrammarScope));
+		return !std::equal(injections.begin(), injections.end(), _injected.begin(), _injected.end(), [](bundles::item_ptr const& item, oak::uuid_t const& uuid){ return item->uuid() == uuid; });
 	}
 
 	// ==============

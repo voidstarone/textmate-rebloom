@@ -7,3 +7,4 @@ target_link_libraries(bundles PUBLIC OakSystem io plist regexp scope text
   "-framework CoreFoundation")
 
 textmate_add_tests(bundles)
+textmate_add_serial_tests(bundles BundleLanguages t_languages.cc)
