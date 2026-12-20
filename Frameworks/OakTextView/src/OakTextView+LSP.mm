@@ -116,10 +116,21 @@
 	NSArray<NSDictionary*>* candidates = [self definitionCandidates:[definitions arrayByAddingObjectsFromArray:implementations] fromLine:line];
 	if(candidates.count > 1)
 		[self showDefinitionMenuForLocations:candidates implementations:implementations atIndex:index inOtherPane:otherPane];
+	else if(candidates.count == 1 && [self isLocation:candidates.firstObject ofWordAtIndex:index])
+		[self showReferencesAtIndex:index inOtherPane:otherPane]; // already at the definition
 	else if(candidates.count == 1)
 		[self showDefinition:candidates.firstObject inOtherPane:otherPane];
 	else if(message)
 		[self showToolTip:message];
+}
+
+- (BOOL)isLocation:(NSDictionary*)location ofWordAtIndex:(size_t)index
+{
+	if(!documentView || index > documentView->size() || ![[NSURL URLWithString:location[@"uri"]].path isEqualToString:self.document.path])
+		return NO;
+
+	lsp_position_t const word = lspPosition(*documentView, ng::extend(*documentView, ng::index_t(index), kSelectionExtendToWord).last().min().index);
+	return [location[@"line"] unsignedIntegerValue] == word.line && [location[@"character"] unsignedIntegerValue] == word.character;
 }
 
 - (void)showDefinition:(NSDictionary*)location inOtherPane:(BOOL)otherPane
@@ -128,8 +139,13 @@
 	if(!filePath)
 		return;
 
-	OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
 	text::range_t selection(lspPositionInFile(filePath, [location[@"line"] unsignedIntegerValue], [location[@"character"] unsignedIntegerValue]));
+	[self showFile:filePath andSelect:selection inOtherPane:otherPane];
+}
+
+- (void)showFile:(NSString*)filePath andSelect:(text::range_t const&)selection inOtherPane:(BOOL)otherPane
+{
+	OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
 
 	id <OakTextViewDelegate> delegate = self.delegate;
 	if(otherPane && [delegate respondsToSelector:@selector(textView:showDocumentInOtherPane:andSelect:)])
@@ -228,25 +244,43 @@
 
 - (void)lspFindReferences:(id)sender
 {
-	[self showUsesWithRequest:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
+	if(!documentView)
+		return;
+
+	[self showUsesAtIndex:documentView->ranges().last().last.index inOtherPane:NO request:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
 		[[LSPManager sharedManager] requestReferencesForDocument:doc line:pos.line character:pos.character completion:completion];
 	} notFound:@"No references found."];
 }
 
-- (void)lspShowCallers:(id)sender
+// All references but the one at the index itself.
+- (void)showReferencesAtIndex:(size_t)index inOtherPane:(BOOL)otherPane
 {
-	[self showUsesWithRequest:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
-		[[LSPManager sharedManager] requestCallersForDocument:doc line:pos.line character:pos.character completion:completion];
-	} notFound:@"No callers found."];
+	__weak OakTextView* weakSelf = self;
+	[self showUsesAtIndex:index inOtherPane:otherPane request:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
+		[[LSPManager sharedManager] requestReferencesForDocument:doc line:pos.line character:pos.character completion:^(NSArray<NSDictionary*>* locations) {
+			completion([locations filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary* location, NSDictionary*){
+				return ![weakSelf isLocation:location ofWordAtIndex:index];
+			}]]);
+		}];
+	} notFound:@"No other references found."];
 }
 
-// Goes to the only use of the symbol at the caret, or lists them in a panel.
-- (void)showUsesWithRequest:(void(^)(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)))request notFound:(NSString*)message
+- (void)lspShowCallers:(id)sender
 {
 	if(!documentView)
 		return;
 
-	size_t caret = documentView->ranges().last().last.index;
+	[self showUsesAtIndex:documentView->ranges().last().last.index inOtherPane:NO request:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
+		[[LSPManager sharedManager] requestCallersForDocument:doc line:pos.line character:pos.character completion:completion];
+	} notFound:@"No callers found."];
+}
+
+// Goes to the only use of the symbol at the index, or lists them in a panel.
+- (void)showUsesAtIndex:(size_t)caret inOtherPane:(BOOL)otherPane request:(void(^)(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)))request notFound:(NSString*)message
+{
+	if(!documentView)
+		return;
+
 	lsp_position_t pos = lspPosition(*documentView, caret);
 
 	OakDocument* doc = self.document;
@@ -276,22 +310,7 @@
 				return [strongSelf showToolTip:message];
 
 			if(locations.count == 1)
-			{
-				NSDictionary* loc = locations.firstObject;
-				NSString* uri = loc[@"uri"];
-				NSUInteger line = [loc[@"line"] unsignedIntegerValue];
-				NSUInteger character = [loc[@"character"] unsignedIntegerValue];
-
-				NSURL* url = [NSURL URLWithString:uri];
-				NSString* filePath = url.path;
-				if(!filePath)
-					return;
-
-				OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
-				text::range_t selection(lspPositionInFile(filePath, line, character));
-				[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
-				return;
-			}
+				return [strongSelf showDefinition:locations.firstObject inOtherPane:otherPane];
 
 			NSMutableArray<OakReferenceItem*>* items = [NSMutableArray arrayWithCapacity:locations.count];
 			NSMutableDictionary<NSString*, NSArray<NSString*>*>* fileLines = [NSMutableDictionary new];
@@ -341,15 +360,14 @@
 				strongSelf->_lspReferencesPanel.delegate = (id<OakReferencesPanelDelegate>)strongSelf;
 			}
 
+			strongSelf->_lspReferencesInOtherPane = otherPane;
 			[strongSelf->_lspReferencesPanel showIn:strongSelf items:items symbol:symbolName ?: @"symbol"];
 		});
 }
 
 - (void)referencesPanel:(OakReferencesPanel*)panel didSelectItem:(OakReferenceItem*)item
 {
-	OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:item.filePath];
-	text::range_t selection(text::pos_t(item.line, item.column));
-	[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
+	[self showFile:item.filePath andSelect:text::range_t(text::pos_t(item.line, item.column)) inOtherPane:_lspReferencesInOtherPane];
 }
 
 - (void)referencesPanelDidClose:(OakReferencesPanel*)panel
@@ -753,7 +771,7 @@
 	[menu popUpMenuPositioningItem:nil atLocation:point inView:self];
 
 	NSEventModifierFlags modifiers = [NSEvent modifierFlags] & (NSEventModifierFlagOption | NSEventModifierFlagCommand);
-	self.showDefinitionCursor = (modifiers == NSEventModifierFlagCommand) && [[LSPManager sharedManager] hasClientForDocument:self.document];
+	self.showDefinitionCursor = (modifiers & NSEventModifierFlagCommand) && [[LSPManager sharedManager] hasClientForDocument:self.document];
 }
 
 - (void)performCodeAction:(NSMenuItem*)sender

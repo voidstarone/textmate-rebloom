@@ -50,6 +50,7 @@ enum OTVFontSmoothing : NSUInteger
 @property (nonatomic) NSCursor*                             ibeamCursor;
 @property (nonatomic) NSFont*                               font;
 @property (nonatomic) CGFloat                               fontScaleFactor;
+- (CGFloat)widthForColumns:(NSUInteger)columns; // of text, with margins
 @property (nonatomic) BOOL                                  antiAlias;
 @property (nonatomic) OTVFontSmoothing                      fontSmoothing;
 @property (nonatomic) NSUInteger                            tabSize;

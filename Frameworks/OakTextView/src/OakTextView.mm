@@ -2200,7 +2200,7 @@ static void update_menu_key_equivalents (NSMenu* menu, std::multimap<std::string
 {
 	NSInteger modifiers  = [anEvent modifierFlags] & (NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagCommand | NSEventModifierFlagShift);
 	BOOL isHoldingOption  = modifiers & NSEventModifierFlagOption ? YES : NO;
-	BOOL isHoldingCommand = modifiers == NSEventModifierFlagCommand;
+	BOOL isHoldingCommand = (modifiers & ~NSEventModifierFlagOption) == NSEventModifierFlagCommand; // ⌥⌘ for the other pane
 
 	self.showColumnSelectionCursor = isHoldingOption;
 	self.showDefinitionCursor = isHoldingCommand && [[LSPManager sharedManager] hasClientForDocument:self.document];
@@ -3218,6 +3218,11 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 
 - (theme_ptr)theme            { return documentView ? documentView->theme() : theme_ptr(); }
 - (NSFont*)font               { return documentView ? documentView->font() : [NSFont userFixedPitchFontOfSize:0]; }
+- (CGFloat)widthForColumns:(NSUInteger)columns
+{
+	return documentView ? documentView->width_for_columns(columns) : 0;
+}
+
 - (CGFloat)fontScaleFactor    { return documentView ? documentView->font_scale_factor() : 1; }
 - (size_t)tabSize             { return documentView ? documentView->tab_size() : 2; }
 - (BOOL)softTabs              { return documentView ? documentView->soft_tabs() : NO; }
@@ -4401,11 +4406,13 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 	mouseDownClickCount    = [anEvent clickCount];
 	mouseDownModifierFlags = [anEvent modifierFlags];
 
-	// ⌥-drag makes a column selection, so wait for mouse up.
-	definitionMouseDown = modifiers == NSEventModifierFlagOption && anEvent.clickCount == 1 && [[LSPManager sharedManager] hasClientForDocument:self.document];
+	// ⌥-click and ⌥⌘-click show the definition in the other pane. ⌥-drag makes a
+	// column selection, so wait for mouse up.
+	BOOL const hasLanguageServer = [[LSPManager sharedManager] hasClientForDocument:self.document];
+	definitionMouseDown = (modifiers & ~NSEventModifierFlagCommand) == NSEventModifierFlagOption && anEvent.clickCount == 1 && (hasLanguageServer || (modifiers & NSEventModifierFlagCommand));
 
 	BOOL hasFocus = (self.keyState & (OakViewViewIsFirstResponderMask|OakViewWindowIsKeyMask|OakViewApplicationIsActiveMask)) == (OakViewViewIsFirstResponderMask|OakViewWindowIsKeyMask|OakViewApplicationIsActiveMask);
-	if(!hasFocus)
+	if(!hasFocus || (definitionMouseDown && hasLanguageServer))
 		mouseDownModifierFlags &= ~NSEventModifierFlagCommand;
 
 	if(!(mouseDownModifierFlags & NSEventModifierFlagShift) && [self isPointInSelection:[self convertPoint:[anEvent locationInWindow] fromView:nil]] && [anEvent clickCount] == 1 && [self dragDelay] >= 0 && !([anEvent modifierFlags] & (NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand)))
@@ -4485,7 +4492,11 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 
 	// Beyond the end of a line or between words ⌥-click only places the caret.
 	if(std::exchange(definitionMouseDown, NO) && mouseDownIndex.carry == 0 && [self isWordAtIndex:mouseDownIndex])
-		[self goToDefinitionAtIndex:mouseDownIndex.index inOtherPane:YES];
+	{
+		if([[LSPManager sharedManager] hasClientForDocument:self.document])
+				[self goToDefinitionAtIndex:mouseDownIndex.index inOtherPane:YES];
+		else	[self showToolTip:@"No language server for this file. Set lspCommand in .tm_properties."];
+	}
 }
 
 - (BOOL)isWordAtIndex:(ng::index_t const&)index

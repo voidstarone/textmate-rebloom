@@ -47,6 +47,7 @@ namespace ng
 		bool soft_wrap () const                 { return _wrapping; }
 		size_t wrap_column () const             { return _wrap_column; }
 		size_t effective_wrap_column () const;
+		CGFloat width_for_columns (size_t columns) const;
 
 		// ======================
 		// = Display Attributes =

@@ -52,7 +52,8 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 
 - [ ] **Split editor.** In a file with a language server, ⌥-click a name: its
   definition opens in a second pane beside the first, with keyboard focus.
-  ⌥-click there: the first pane is used, never a third. ⌘-click stays in the
+  ⌥-click there: the first pane is used, never a third. ⌥⌘-click does the same.
+  On a definition itself, e.g. a struct's name, its references are shown. ⌘-click stays in the
   same pane, and ⌥-drag still makes a column selection. Show one file in both
   panes and type: the other pane redraws at once and does not scroll. ⌘S, the
   title and the selected tab follow the focused pane. Drag the divider, and
@@ -62,6 +63,12 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   implementation (e.g. an interface method): a menu appears at the name. Press
   a number: that place opens, in the same or the other pane. Escape does nothing.
 
+- [ ] **Split panes.** Opening the second pane leaves the first one at least 80
+  columns wide if there is room, and the file browser as wide as it was.
+  The panes fill the window at any size, also with the file
+  browser, terminal and HTML output shown, and the line between them drags.
+  Each has its own tab bar: select, close, reorder and drag tabs between them.
+  Closing a pane's last tab closes the pane; Hide Split Editor keeps its tabs.
 - [ ] **Symbol context menu.** Right-click a name, also in the pane without
   focus: the caret moves there and the menu starts with Jump to Definition.
   Try each item, including Refactor ▸ Rename…. Right-click in blank space, and

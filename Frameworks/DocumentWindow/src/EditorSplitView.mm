@@ -1,10 +1,14 @@
 #import "EditorSplitView.h"
+#import "EditorPane.h"
 #import <OakTextView/OakDocumentView.h>
+#import <oak/debug.h>
 
-static NSUInteger const kMaximumPaneCount = 2;
+static NSUInteger const kMaximumPaneCount  = 2;
+static NSUInteger const kPreferredColumns  = 80;
+static CGFloat const kMinimumNewPaneWidth  = 200;
 
 @implementation EditorSplitView
-- (instancetype)initWithPane:(OakDocumentView*)pane
+- (instancetype)initWithPane:(EditorPane*)pane
 {
 	if(self = [super initWithFrame:NSZeroRect])
 	{
@@ -20,14 +24,14 @@ static NSUInteger const kMaximumPaneCount = 2;
 	return NSColor.separatorColor;
 }
 
-- (NSArray<OakDocumentView*>*)panes
+- (NSArray<EditorPane*>*)panes
 {
-	return (NSArray<OakDocumentView*>*)self.arrangedSubviews;
+	return (NSArray<EditorPane*>*)self.arrangedSubviews;
 }
 
-- (OakDocumentView*)paneForTextView:(OakTextView*)textView
+- (EditorPane*)paneForTextView:(OakTextView*)textView
 {
-	for(OakDocumentView* pane in self.panes)
+	for(EditorPane* pane in self.panes)
 	{
 		if(pane.textView == textView)
 			return pane;
@@ -35,9 +39,9 @@ static NSUInteger const kMaximumPaneCount = 2;
 	return nil;
 }
 
-- (OakDocumentView*)paneBesides:(OakDocumentView*)pane
+- (EditorPane*)paneBesides:(EditorPane*)pane
 {
-	for(OakDocumentView* candidate in self.panes)
+	for(EditorPane* candidate in self.panes)
 	{
 		if(candidate != pane)
 			return candidate;
@@ -45,18 +49,32 @@ static NSUInteger const kMaximumPaneCount = 2;
 	return nil;
 }
 
-- (void)addPane:(OakDocumentView*)pane
+- (void)addPane:(EditorPane*)pane
 {
 	ASSERT(self.panes.count < kMaximumPaneCount);
 	[self addArrangedSubview:pane];
 
+	// The divider must stay where it is dragged to, against the widths that the
+	// status bars prefer. The second pane takes the space that is left.
+	[self setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow-1 forSubviewAtIndex:0];
+	[self setHoldingPriority:NSLayoutPriorityDragThatCannotResizeWindow-2 forSubviewAtIndex:1];
+
 	// The new pane needs its size before it can scroll a selection into view.
 	[self layoutSubtreeIfNeeded];
-	[self setPosition:round((NSWidth(self.bounds) - self.dividerThickness) / 2) ofDividerAtIndex:0];
+	[self setPosition:[self initialWidthOfFirstPane] ofDividerAtIndex:0];
 	[self layoutSubtreeIfNeeded];
 }
 
-- (void)removePane:(OakDocumentView*)pane
+// Half of the space, or more if that is too little for the preferred columns: the
+// first pane then gets those, and the second one what is left.
+- (CGFloat)initialWidthOfFirstPane
+{
+	CGFloat const available = NSWidth(self.bounds) - self.dividerThickness;
+	CGFloat const preferred = [self.panes.firstObject.documentView widthForColumns:kPreferredColumns];
+	return round(MAX(available / 2, MIN(preferred, available - kMinimumNewPaneWidth)));
+}
+
+- (void)removePane:(EditorPane*)pane
 {
 	[pane removeFromSuperview];
 }

@@ -8,11 +8,15 @@ import time
 # Pass --implementations=N to offer implementations, on lines 0 to N, and callers, on line N.
 position_encoding = "utf-16"
 implementations = 0
+# Pass --self-definition to define a symbol where it is asked for, with one use on line 2.
+self_definition = False
 for argument in sys.argv[1:]:
     if argument.startswith("--position-encoding="):
         position_encoding = argument.split("=", 1)[1]
     elif argument.startswith("--implementations="):
         implementations = int(argument.split("=", 1)[1])
+    elif argument == "--self-definition":
+        self_definition = True
 
 
 def send(message):
@@ -54,6 +58,9 @@ while True:
         text = params["textDocument"]["text"]
     elif method == "textDocument/didChange":
         text = params["contentChanges"][-1]["text"]
+    elif self_definition and method in ("textDocument/definition", "textDocument/references"):
+        lines = [params["position"]["line"]] + ([2] if method == "textDocument/references" else [])
+        reply(identifier, [{"uri": params["textDocument"]["uri"], "range": span(i)} for i in lines])
     elif method == "textDocument/definition":
         reply(identifier, [{"targetUri": params["textDocument"]["uri"],
             "targetRange": span(), "targetSelectionRange": span(0, 3)}])

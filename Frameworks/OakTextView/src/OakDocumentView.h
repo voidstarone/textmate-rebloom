@@ -9,6 +9,7 @@
 @property (nonatomic) BOOL hideStatusBar;
 @property (nonatomic) BOOL showsLineNumbers;
 - (IBAction)toggleLineNumbers:(id)sender;
+- (CGFloat)widthForColumns:(NSUInteger)columns; // including the gutter and scroller
 
 - (void)addAuxiliaryView:(NSView*)aView atEdge:(NSRectEdge)anEdge;
 - (void)removeAuxiliaryView:(NSView*)aView;

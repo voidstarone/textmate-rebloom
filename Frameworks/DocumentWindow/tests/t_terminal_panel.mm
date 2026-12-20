@@ -257,16 +257,9 @@ void test_terminal_panel_placement_and_last_session ()
 }
 
 #if HAVE_OAK_SWIFTUI
-static OakTabBarView* FindTabBarView (NSView* view)
+static OakTabBarView* TerminalTabBar (TerminalPanelViewController* panel)
 {
-	if([view isKindOfClass:OakTabBarView.class])
-		return (OakTabBarView*)view;
-	for(NSView* child in view.subviews)
-	{
-		if(OakTabBarView* res = FindTabBarView(child))
-			return res;
-	}
-	return nil;
+	return [panel valueForKeyPath:@"terminalTabBarController.tabBar"];
 }
 
 // The panel is collapsed by default, so this also covers the state the user cannot see: the window
@@ -305,7 +298,7 @@ void test_terminal_attention_drives_window_subtitle ()
 				// lives in private internals and is not covered by this assertion.
 				// The panel has to be visible for its subviews to be in the layout view's hierarchy.
 				panel.panelVisible = YES;
-				OakTabBarView* tabBar = FindTabBarView(panel.view);
+				OakTabBarView* tabBar = TerminalTabBar(panel);
 				OAK_ASSERT(tabBar != nil);
 				id <OakTabBarViewDataSource> dataSource = tabBar.dataSource;
 				OAK_ASSERT([dataSource respondsToSelector:@selector(tabBarView:toolTipForIndex:)]);
@@ -338,7 +331,7 @@ void test_terminal_attention_drives_window_subtitle ()
 
 static NSMenu* MoveTabMenu (TerminalPanelViewController* panel, NSInteger index)
 {
-	OakTabBarView* tabBar = FindTabBarView(panel.view);
+	OakTabBarView* tabBar = TerminalTabBar(panel);
 	[tabBar setValue:@(index) forKey:@"tag"]; // the clicked tab, as a right-click sets it
 	return [[tabBar.delegate menuForTabBarView:tabBar] itemWithTitle:@"Move Tab To"].submenu;
 }

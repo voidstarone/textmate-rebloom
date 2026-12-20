@@ -247,6 +247,11 @@ namespace ng
 		return softWrapItem ? plist::is_true(softWrapValue) : _wrapping;
 	}
 
+	CGFloat layout_t::width_for_columns (size_t columns) const
+	{
+		return ceil(_margin.left + columns * _metrics->column_width() + _margin.right);
+	}
+
 	size_t layout_t::effective_wrap_column () const
 	{
 		return _wrap_column > 0 ? _wrap_column : std::max(floor((_viewport_size.width - _margin.left - _margin.right) / _metrics->column_width()), 10.0);

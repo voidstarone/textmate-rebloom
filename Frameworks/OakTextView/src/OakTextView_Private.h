@@ -218,6 +218,7 @@ struct document_view_t : ng::buffer_api_t
 	ng::layout_t::margin_t const& margin () const { return _layout->margin(); }
 	bool soft_wrap () const { return _layout->soft_wrap(); }
 	size_t wrap_column () const { return _layout->wrap_column(); }
+	CGFloat width_for_columns (size_t columns) const { return _layout->width_for_columns(columns); }
 	void set_draw_as_key (bool isKey) { _layout->set_is_key(isKey); }
 	void set_draw_caret (bool drawCaret) { _layout->set_draw_caret(drawCaret); }
 	void set_draw_wrap_column (bool drawWrapColumn) { _layout->set_draw_wrap_column(drawWrapColumn); }
@@ -344,6 +345,7 @@ struct diagnostic_banner_t
 	// = LSP References =
 
 	OakReferencesPanel* _lspReferencesPanel;
+	BOOL _lspReferencesInOtherPane;
 
 	// = LSP Rename =
 

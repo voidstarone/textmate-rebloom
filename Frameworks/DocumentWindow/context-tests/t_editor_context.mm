@@ -10,7 +10,10 @@
 #import <document/OakDocument Private.h>
 #import "../src/TerminalPanelViewController.h"
 #import "../src/DocumentWindowController.h"
+#import "../src/EditorSplitView.h"
 #import <OakTextView/OakTextView.h>
+#import <OakTabBarView/OakTabBarView.h>
+#import <OakTextView/OakDocumentView.h>
 #import <document/OakDocument.h>
 #import <lsp/LSPManager.h>
 #import <lsp/LSPClient.h>
@@ -1392,6 +1395,242 @@ void test_split_editor_ambiguous_definition_menu ()
     });
     imp_removeBlock(popUpWithKey);
     OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
+}
+
+// On a definition there is nowhere to jump, so its only other use is shown, for
+// Option-Command-click in the other pane.
+void test_split_editor_click_on_definition_shows_use ()
+{
+    NSString* path = [@"/tmp/textmate-split-self-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    OAK_ASSERT([@"defined\nother\nused\n" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+
+    __block DocumentWindowController* window;
+    __block OakDocument* document;
+    __block LSPClient* client;
+    __block OakTextView* left;
+    dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [NSApplication sharedApplication];
+        [DocumentWindowController disableSessionSave];
+        window = [[DocumentWindowController alloc] init];
+        document = [OakDocument documentWithPath:path]; document.fileType = @"text.plain";
+        [document loadModalForWindow:nil completionHandler:^(OakDocumentIOResult status, NSString*, oak::uuid_t const&){
+            OAK_ASSERT(status == OakDocumentIOResultSuccess); dispatch_semaphore_signal(loaded);
+        }];
+        NSString* fixture = [@(__FILE__).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"language_server.py"];
+        client = [[LSPClient alloc] initWithCommand:@"/usr/bin/python3" arguments:@[fixture, @"--self-definition"] workingDirectory:@"/tmp" initOptions:nil];
+    });
+    OAK_ASSERT(dispatch_semaphore_wait(loaded, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) == 0);
+
+    BOOL (^waitFor)(BOOL(^)(void)) = ^BOOL(BOOL(^condition)(void)){
+        for(int i = 0; i < 500; ++i) {
+            __block BOOL done = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{ done = condition(); });
+            if(done) return YES;
+            usleep(10000);
+        }
+        return NO;
+    };
+    OAK_ASSERT(waitFor(^BOOL{ return client.initialized; }));
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [window.window setContentSize:NSMakeSize(900, 500)];
+        [window setDocuments:@[document]]; [window setSelectedDocument:document];
+        [window.window.contentView layoutSubtreeIfNeeded];
+        [client openDocument:document languageId:@"plaintext"];
+        LSPManager* manager = LSPManager.sharedManager;
+        [manager valueForKey:@"documentClients"][document.identifier] = client;
+        [[manager valueForKey:@"openDocuments"] addObject:document.identifier];
+        left = window.textView;
+        split_test_click(left, 2, NSEventModifierFlagOption|NSEventModifierFlagCommand);
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return split_test_panes(window).count == 2; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(window.textView != left);
+        OAK_MASSERT(window.textView.selectionString.UTF8String, [window.textView.selectionString isEqual:@"3"]);
+
+        [LSPManager.sharedManager documentWillClose:document];
+
+        // Without a language server the click says so instead of doing nothing.
+        __block NSString* toolTip;
+        Method method = class_getInstanceMethod(OakTextView.class, @selector(showToolTip:));
+        IMP original  = method_setImplementation(method, imp_implementationWithBlock(^(id, NSString* text){ toolTip = text; }));
+        split_test_click(left, 0, NSEventModifierFlagOption|NSEventModifierFlagCommand);
+        method_setImplementation(method, original);
+        OAK_ASSERT([toolTip containsString:@"lspCommand"]);
+
+        [client shutdown];
+        [window setSelectedDocument:nil]; [window setDocuments:@[]]; [document close]; [window close];
+        [DocumentWindowController enableSessionSave];
+    });
+    OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
+}
+
+// The panes always fill the window beside the file browser, and each has its own
+// tabs, which no command may lose.
+void test_split_editor_layout_and_tabs ()
+{
+    NSString* folder = [@"/tmp/textmate-split-tabs-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    OAK_ASSERT([NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil]);
+
+    __block DocumentWindowController* window;
+    NSMutableArray<OakDocument*>* documents = [NSMutableArray array];
+    dispatch_group_t loaded = dispatch_group_create();
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [NSApplication sharedApplication];
+        [DocumentWindowController disableSessionSave];
+        window = [[DocumentWindowController alloc] init];
+        for(NSString* name in @[ @"a", @"b", @"c" ]) {
+            NSString* path = [folder stringByAppendingPathComponent:name];
+            OAK_ASSERT([name writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            OakDocument* document = [OakDocument documentWithPath:path]; document.fileType = @"text.plain";
+            [documents addObject:document];
+            dispatch_group_enter(loaded);
+            [document loadModalForWindow:nil completionHandler:^(OakDocumentIOResult status, NSString*, oak::uuid_t const&){
+                OAK_ASSERT(status == OakDocumentIOResultSuccess); dispatch_group_leave(loaded);
+            }];
+        }
+    });
+    OAK_ASSERT(dispatch_group_wait(loaded, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) == 0);
+
+    BOOL (^waitFor)(BOOL(^)(void)) = ^BOOL(BOOL(^condition)(void)){
+        for(int i = 0; i < 500; ++i) {
+            __block BOOL done = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{ done = condition(); });
+            if(done) return YES;
+            usleep(10000);
+        }
+        return NO;
+    };
+
+    OakDocument* a = documents[0]; OakDocument* b = documents[1]; OakDocument* c = documents[2];
+    __block OakTextView* left;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [window.window setContentSize:NSMakeSize(900, 500)];
+        [window setDocuments:@[ a, b ]]; [window setSelectedDocument:a];
+        [window.window.contentView layoutSubtreeIfNeeded];
+        left = window.textView;
+        [(id)window textView:left showDocumentInOtherPane:c andSelect:@"1"];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.selectedDocument == c; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSSplitView* split = [window valueForKey:@"editorSplitView"];
+        NSArray<NSView*>* panes = split.arrangedSubviews;
+        NSView* const content = window.window.contentView;
+        auto const check = [=](char const* when) {
+            [content layoutSubtreeIfNeeded];
+            NSRect const l = panes[0].frame, r = panes[1].frame;
+            std::string const info = std::string(when) + ": " + NSStringFromRect(l).UTF8String + " " + NSStringFromRect(r).UTF8String + " in " + NSStringFromRect(split.bounds).UTF8String;
+            OAK_MASSERT(info, fabs(NSMinX(l)) < 1 && fabs(NSMinX(r) - NSMaxX(l) - split.dividerThickness) < 1 && fabs(NSMaxX(r) - NSWidth(split.bounds)) < 1);
+            OAK_MASSERT(info, NSWidth(l) >= 100 && NSWidth(r) >= 100);
+            for(NSView* pane in panes) {
+                NSView* editor = [pane valueForKey:@"documentView"];
+                NSView* tabBar = [pane valueForKey:@"tabBarView"];
+                OAK_MASSERT(info, NSWidth(editor.frame) == NSWidth(pane.frame) && NSWidth(tabBar.frame) == NSWidth(pane.frame));
+                OAK_MASSERT(info, !tabBar.hidden && fabs(NSHeight(editor.frame) + NSHeight(tabBar.frame) - NSHeight(pane.frame)) < 1);
+            }
+        };
+        check("opened");
+
+        // Opening gives both panes 80 columns, or else the left one. The file browser keeps its width.
+        CGFloat const columns = [[@"" stringByPaddingToLength:80 withString:@"0" startingAtIndex:0] sizeWithAttributes:@{ NSFontAttributeName: left.font }].width;
+        CGFloat const preferred = [[panes[0] valueForKey:@"documentView"] widthForColumns:80];
+        window.fileBrowserVisible = YES;
+        [content layoutSubtreeIfNeeded];
+        NSView* const browser = [window valueForKeyPath:@"fileBrowser.view"];
+        CGFloat const browserWidth = NSWidth(browser.frame);
+        OAK_ASSERT(fabs(browserWidth - window.fileBrowserWidth) < 1);
+        NSView* const second = panes[1];
+        for(CGFloat spare : { 2*preferred + 100, 2*preferred - 100, preferred + 250, preferred + 50 }) {
+            [split removeArrangedSubview:second]; [second removeFromSuperview];
+            [window.window setContentSize:NSMakeSize(browserWidth + 1 + spare, 500)];
+            [content layoutSubtreeIfNeeded];
+            [(EditorSplitView*)split addPane:(EditorPane*)second];
+            check("reopened");
+            CGFloat const l = NSWidth(panes[0].frame), r = NSWidth(second.frame);
+            std::string const info = std::to_string(l) + " " + std::to_string(r) + " preferred " + std::to_string(preferred) + " in " + std::to_string(spare);
+            OAK_MASSERT(info, fabs(NSWidth(browser.frame) - browserWidth) < 1 && fabs(NSWidth(split.frame) - spare) <= 1);
+            if(spare > 2*preferred) {
+                OAK_MASSERT(info, l >= preferred && r >= preferred && fabs(l - r) <= 2);
+            } else if(spare > preferred + 200) {
+                OAK_MASSERT(info, fabs(l - preferred) <= 1);
+            } else {
+                OAK_MASSERT(info, l < preferred && r >= 199);
+            }
+            CGFloat const text = NSWidth(left.enclosingScrollView.contentView.frame);
+            OAK_MASSERT(info + " text " + std::to_string(text) + " columns " + std::to_string(columns), l < preferred || text >= columns);
+        }
+        window.fileBrowserVisible = NO;
+        [window.window setContentSize:NSMakeSize(900, 500)];
+        for(CGFloat width : { 1500, 600, 1200 }) {
+            [window.window setContentSize:NSMakeSize(width, 500)];
+            check("resized");
+        }
+        [split setPosition:300 ofDividerAtIndex:0];
+        check("dragged");
+        OAK_MASSERT(NSStringFromRect(panes[0].frame).UTF8String, fabs(NSWidth(panes[0].frame) - 300) < 1);
+        [split setPosition:800 ofDividerAtIndex:0];
+        check("dragged back");
+        OAK_MASSERT(NSStringFromRect(panes[0].frame).UTF8String, fabs(NSWidth(panes[0].frame) - 800) < 1);
+        window.fileBrowserVisible = YES;
+        check("file browser shown");
+        OAK_ASSERT(NSWidth(split.frame) < NSWidth(window.window.contentView.frame));
+        window.fileBrowserVisible = NO;
+        check("file browser hidden");
+
+        // Each pane lists its own tabs; the window knows them all.
+        NSArray* titles = @[ @2, @1 ];
+        for(NSUInteger i = 0; i < 2; ++i)
+            OAK_ASSERT([[panes[i] valueForKeyPath:@"documents.@count"] isEqual:titles[i]]);
+        OAK_ASSERT([window.documents isEqualToArray:documents]);
+        OAK_ASSERT([[window valueForKeyPath:@"titlebarViewController.hidden"] boolValue]);
+
+        // Selecting a tab acts on the pane it is in.
+        OakTabBarView* leftBar = [panes[0] valueForKey:@"tabBarView"];
+        [(id)window tabBarView:leftBar shouldSelectIndex:1];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.selectedDocument == b && window.textView == left; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSArray<NSView*>* panes = [window valueForKeyPath:@"editorSplitView.arrangedSubviews"];
+        OAK_ASSERT([[panes[1] valueForKeyPath:@"textView.document"] isEqual:c]);
+
+        // Dragging a tab to the other pane moves it.
+        OakTabBarView* leftBar  = [panes[0] valueForKey:@"tabBarView"];
+        OakTabBarView* rightBar = [panes[1] valueForKey:@"tabBarView"];
+        [(id)window performDropOfTabItem:b.identifier fromTabBar:leftBar index:1 toTabBar:rightBar index:1 operation:NSDragOperationMove];
+        OAK_ASSERT([[panes[0] valueForKey:@"documents"] isEqualToArray:@[ a ]]);
+        OAK_ASSERT([[panes[1] valueForKey:@"documents"] isEqualToArray:(@[ c, b ])]);
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.selectedDocument == b && window.textView != left; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        // Unsaved changes in the pane without focus still count for the window.
+        [window.textView insertText:@"edited "];
+        [window.window makeFirstResponder:left];
+        OAK_ASSERT(window.selectedDocument == a && b.isDocumentEdited);
+        OAK_ASSERT([[window valueForKey:@"documentsNeedingSaving"] isEqualToArray:@[ b ]]);
+
+        // Hiding the split keeps the other pane's tabs.
+        [window toggleSplitEditor:nil];
+        OAK_ASSERT(split_test_panes(window).count == 1 && window.textView == left);
+        OAK_ASSERT([window.documents isEqualToArray:(@[ a, c, b ])]);
+        OAK_ASSERT(![[window valueForKeyPath:@"titlebarViewController.hidden"] boolValue]);
+        OAK_ASSERT([[[[window valueForKeyPath:@"editorSplitView.panes"] firstObject] valueForKey:@"tabBarHidden"] boolValue]);
+
+        [(id)window textView:left showDocumentInOtherPane:c andSelect:@"1"];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.selectedDocument == c && split_test_panes(window).count == 2; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        // Closing a pane's last tab closes the pane, not the window.
+        [window performCloseTab:nil];
+        OAK_ASSERT(split_test_panes(window).count == 1 && window.textView == left && window.selectedDocument == a);
+        OAK_ASSERT([window.documents isEqualToArray:(@[ a, c, b ])]);
+
+        [window setSelectedDocument:nil]; [window setDocuments:@[]];
+        for(OakDocument* document in documents) [document close];
+        [window close];
+        [DocumentWindowController enableSessionSave];
+    });
+    OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:folder error:nil]);
 }
 
 void test_document_edit_plan_unicode_insert_delete_and_undo ()

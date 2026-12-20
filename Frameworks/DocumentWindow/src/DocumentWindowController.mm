@@ -13,6 +13,7 @@
 #import <lsp/LSPManager.h>
 #import "DocumentWindowController.h"
 #import "ProjectLayoutView.h"
+#import "EditorPane.h"
 #import "EditorSplitView.h"
 #import "WorktreeProject.h"
 #import "TerminalPanelViewController.h"
@@ -123,10 +124,12 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 @property (nonatomic) NSUInteger editorNavigationGeneration;
 @property (nonatomic) EditorContextChanges* editorChanges;
 @property (nonatomic) EditorLanguageIntelligence* languageIntelligence;
-@property (nonatomic) OakTabBarView*              tabBarView;
+@property (nonatomic) OakTabBarView*              tabBarView;   // in the title bar, for the tabs of a sole pane
 @property (nonatomic) EditorSplitView*            editorSplitView;
-@property (nonatomic) OakDocumentView*            documentView; // the active pane, the one selectedDocument is shown in
-@property (nonatomic) OakTextView*                textView;     // documentView.textView
+@property (nonatomic) EditorPane*                 activePane;   // the one selectedDocument is shown in
+@property (nonatomic, readonly) OakDocumentView*  documentView; // activePane.documentView
+@property (nonatomic) OakTextView*                textView;     // activePane.textView
+@property (nonatomic) NSArray<OakDocument*>*      tabs;         // activePane.documents, what selectedTabIndex is an index of
 @property (nonatomic) FileBrowserViewController*  fileBrowser;
 
 @property (nonatomic) BOOL                        disableFileBrowserWindowResize;
@@ -511,8 +514,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
                 else if(arguments[@"documentId"] && ![self.documents containsObject:document]) failure = editor_context::failure(@"Document is no longer open in this window.", @"document_unavailable");
                 if(failure) { [document close]; completion(failure); return; }
                 BOOL opened = ![self.documents containsObject:document];
-                if(opened) self.documents = [(self.documents ?: @[]) arrayByAddingObject:document];
-                self.selectedTabIndex = [self.documents indexOfObject:document];
+                if(opened) self.tabs = [self.tabs arrayByAddingObject:document];
+                [self activatePane:[self paneForDocument:document]];
+                self.selectedTabIndex = [self.tabs indexOfObject:document];
                 self.selectedDocument = document;
                 if(plan[@"selectionString"]) {
                     self.textView.selectionString = plan[@"selectionString"];
@@ -552,9 +556,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		self.tabBarView.dataSource = self;
 		self.tabBarView.delegate   = self;
 
-		self.documentView = [self newPane];
-		self.textView = self.documentView.textView;
-		self.editorSplitView = [[EditorSplitView alloc] initWithPane:self.documentView];
+		self.activePane = [self newPane];
+		self.textView = self.activePane.textView;
+		self.editorSplitView = [[EditorSplitView alloc] initWithPane:self.activePane];
 
 		self.layoutView = [[ProjectLayoutView alloc] initWithFrame:NSZeroRect];
 		self.layoutView.documentView = self.editorSplitView;
@@ -680,8 +684,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.window.delegate        = nil;
 	self.tabBarView.dataSource  = nil;
 	self.tabBarView.delegate    = nil;
-	for(OakDocumentView* pane in self.editorSplitView.panes)
-		pane.textView.delegate = nil;
+	for(EditorPane* pane in self.editorSplitView.panes)
+		[self detachFromPane:pane];
 
 	// When option-clicking to close all windows then
 	// messages are sent to our window after windowWillClose:
@@ -777,7 +781,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (void)showWindow:(id)sender
 {
-	if(_documents.count == 0)
+	if(self.documents.count == 0)
 	{
 		OakDocument* defaultDocument = [OakDocumentController.sharedInstance untitledDocument];
 		self.documents = @[ defaultDocument ];
@@ -822,8 +826,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.htmlOutputInWindow = [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsHTMLOutputPlacementKey] isEqualToString:@"window"];
 	self.disableFileBrowserWindowResize = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableFileBrowserWindowResizeKey];
 	self.autoRevealFile = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsAutoRevealFileKey];
-	for(OakDocumentView* pane in self.editorSplitView.panes)
-		pane.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
+	for(EditorPane* pane in self.editorSplitView.panes)
+		pane.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
 
 	// One edge for every window (Settings → Terminal Panel); ignored when unchanged or invalid.
 	self.terminalPanelController.panelPosition = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsTerminalPanelPlacementKey];
@@ -835,15 +839,14 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		self.layoutView.fileBrowserOnRight = !self.layoutView.fileBrowserOnRight;
 	}
 
-	BOOL disableTabBarCollapsingKey = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableTabBarCollapsingKey];
-	self.titlebarViewController.hidden = !disableTabBarCollapsingKey && self.documents.count <= 1;
+	[self updateTabBarVisibility];
 }
 
 - (void)applicationDidBecomeActiveNotification:(NSNotification*)aNotification
 {
-	if(_documents.count)
+	if(self.documents.count)
 	{
-		for(OakDocumentView* pane in self.editorSplitView.panes)
+		for(EditorPane* pane in self.editorSplitView.panes)
 			[pane.textView performSelector:@selector(applicationDidBecomeActiveNotification:) withObject:aNotification];
 	}
 }
@@ -855,7 +858,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		return;
 
 	NSMutableArray* documentsToSave = [NSMutableArray array];
-	for(OakDocument* doc in _documents)
+	for(OakDocument* doc in self.documents)
 	{
 		if(doc.isDocumentEdited && doc.path)
 		{
@@ -870,9 +873,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	}
 
 	[self saveDocumentsUsingEnumerator:[documentsToSave objectEnumerator] completionHandler:^(OakDocumentIOResult result){
-		if(_documents.count)
+		if(self.documents.count)
 		{
-			for(OakDocumentView* pane in self.editorSplitView.panes)
+			for(EditorPane* pane in self.editorSplitView.panes)
 				[pane.textView performSelector:@selector(applicationDidResignActiveNotification:) withObject:aNotification];
 		}
 		IsSaving = NO;
@@ -916,7 +919,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		OakDocument* doc = someDocuments.firstObject;
 		if(![doc isEqual:self.selectedDocument])
 		{
-			self.selectedTabIndex = [self.documents indexOfObject:doc];
+			[self activatePane:[self paneForDocument:doc]];
+			self.selectedTabIndex = [self.tabs indexOfObject:doc];
 			[self openAndSelectDocument:doc activate:YES];
 		}
 	}
@@ -956,13 +960,15 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (void)closeTabsAtIndexes:(NSIndexSet*)anIndexSet askToSaveChanges:(BOOL)askToSaveFlag createDocumentIfEmpty:(BOOL)createIfEmptyFlag activate:(BOOL)activateFlag
 {
-	NSArray<OakDocument*>* documentsToClose = [_documents objectsAtIndexes:anIndexSet];
+	EditorPane* const otherPane = [self.editorSplitView paneBesides:self.activePane];
+	NSArray<OakDocument*>* documentsToClose = [self.tabs objectsAtIndexes:anIndexSet];
 	if(documentsToClose.count == 0)
 		return;
 
 	if(askToSaveFlag)
 	{
-		NSArray<OakDocument*>* documentsToSave = [documentsToClose filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES"]];
+		// A document with a tab in the other pane too stays open.
+		NSArray<OakDocument*>* documentsToSave = [documentsToClose filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES AND NOT (SELF IN %@)", otherPane.documents ?: @[ ]]];
 		if(documentsToSave.count)
 		{
 			[self showCloseWarningUIForDocuments:documentsToSave completionHandler:^(BOOL canClose){
@@ -972,7 +978,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 				}
 				else
 				{
-					NSIndexSet* newIndexes = [_documents indexesOfObjectsAtIndexes:anIndexSet options:0 passingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
+					NSIndexSet* newIndexes = [self.tabs indexesOfObjectsAtIndexes:anIndexSet options:0 passingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
 						return doc.isDocumentEdited == NO;
 					}];
 					[self closeTabsAtIndexes:newIndexes askToSaveChanges:YES createDocumentIfEmpty:createIfEmptyFlag activate:activateFlag];
@@ -983,11 +989,11 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	}
 
 	NSSet<NSUUID*>* uuids = [NSSet setWithArray:[documentsToClose valueForKey:@"identifier"]];
-	NSUUID* selectedUUID = _documents[_selectedTabIndex].identifier;
+	NSUUID* selectedUUID = self.tabs[self.selectedTabIndex].identifier;
 
 	NSMutableArray<OakDocument*>* newDocuments = [NSMutableArray array];
-	NSUInteger newSelectedTabIndex = _selectedTabIndex;
-	for(OakDocument* document in _documents)
+	NSUInteger newSelectedTabIndex = self.selectedTabIndex;
+	for(OakDocument* document in self.tabs)
 	{
 		if(![uuids containsObject:document.identifier])
 			[newDocuments addObject:document];
@@ -995,12 +1001,20 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			newSelectedTabIndex = MAX(newDocuments.count, 1) - 1;
 	}
 
+	if(newDocuments.count == 0 && otherPane)
+	{
+		EditorPane* const pane = self.activePane;
+		[self activatePane:otherPane];
+		[self removePane:pane];
+		return;
+	}
+
 	if(createIfEmptyFlag && newDocuments.count == 0)
 		[newDocuments addObject:[OakDocumentController.sharedInstance untitledDocument]];
 
 	[NSAnimationContext runAnimationGroup:^(NSAnimationContext* context){
 		context.allowsImplicitAnimation = YES;
-		self.documents        = newDocuments;
+		self.tabs             = newDocuments;
 		self.selectedTabIndex = newSelectedTabIndex;
 	} completionHandler:^{
 	}];
@@ -1009,15 +1023,34 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		[self openAndSelectDocument:newDocuments[newSelectedTabIndex] activate:activateFlag];
 }
 
+// In both panes, the active one last.
+- (void)closeTabsPassingTest:(BOOL(^)(OakDocument* document))test askToSaveChanges:(BOOL)askToSaveFlag
+{
+	EditorPane* const activePane = self.activePane;
+	for(EditorPane* pane in @[ [self.editorSplitView paneBesides:activePane] ?: activePane, activePane ])
+	{
+		NSIndexSet* indexSet = [pane.documents indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){ return test(doc); }];
+		if(indexSet.count == 0)
+			continue;
+
+		[self activatePane:pane];
+		[self closeTabsAtIndexes:indexSet askToSaveChanges:askToSaveFlag createDocumentIfEmpty:YES activate:NO];
+		if(self.window.attachedSheet)
+			return; // asking about changes in this pane
+		[self activatePane:activePane];
+	}
+}
+
 - (void)performClose:(id)sender
 {
-	[self.tabBarView performClose:sender];
+	[self.activeTabBarView performClose:sender];
 }
 
 - (IBAction)performCloseTab:(id)sender
 {
-	NSUInteger index = [sender isKindOfClass:[OakTabBarView class]] ? [sender tag] : _selectedTabIndex;
-	if(index == NSNotFound || _documents.count == 0 || _documents.count == 1 && (is_disposable(self.selectedDocument) || !self.fileBrowserVisible))
+	[self focusPaneOfTabBar:sender];
+	NSUInteger index = [sender isKindOfClass:[OakTabBarView class]] ? [sender tag] : self.selectedTabIndex;
+	if(index == NSNotFound || self.tabs.count == 0 || self.documents.count == 1 && self.editorSplitView.panes.count == 1 && (is_disposable(self.selectedDocument) || !self.fileBrowserVisible))
 		return [self performCloseWindow:sender];
 	[self closeTabsAtIndexes:[NSIndexSet indexSetWithIndex:index] askToSaveChanges:YES createDocumentIfEmpty:YES activate:YES];
 }
@@ -1035,7 +1068,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)performCloseAllTabs:(id)sender
 {
-	NSIndexSet* allTabs = [_documents indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
+	NSIndexSet* allTabs = [self.tabs indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
 		return [self isDocumentSticky:doc] == NO && (doc.isDocumentEdited == NO || doc.path);
 	}];
 	[self closeTabsAtIndexes:allTabs askToSaveChanges:YES createDocumentIfEmpty:YES activate:YES];
@@ -1043,11 +1076,12 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)performCloseOtherTabsXYZ:(id)sender
 {
-	NSMutableIndexSet* otherTabs = [[_documents indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
+	[self focusPaneOfTabBar:sender];
+	NSMutableIndexSet* otherTabs = [[self.tabs indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
 		return [self isDocumentSticky:doc] == NO && (doc.isDocumentEdited == NO || doc.path);
 	}] mutableCopy];
 
-	NSUInteger tabIndex = [sender isKindOfClass:[OakTabBarView class]] ? [sender tag] : _selectedTabIndex;
+	NSUInteger tabIndex = [sender isKindOfClass:[OakTabBarView class]] ? [sender tag] : self.selectedTabIndex;
 	[otherTabs removeIndex:tabIndex];
 
 	[self closeTabsAtIndexes:otherTabs askToSaveChanges:YES createDocumentIfEmpty:YES activate:YES];
@@ -1055,15 +1089,15 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)performCloseTabsToTheRight:(id)sender
 {
-	NSUInteger from = _selectedTabIndex + 1, to = _documents.count;
+	NSUInteger from = self.selectedTabIndex + 1, to = self.tabs.count;
 	if(from < to)
 		[self closeTabsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(from, to - from)] askToSaveChanges:YES createDocumentIfEmpty:YES activate:YES];
 }
 
 - (IBAction)performCloseTabsToTheLeft:(id)sender
 {
-	if(_selectedTabIndex > 0)
-		[self closeTabsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, _selectedTabIndex)] askToSaveChanges:YES createDocumentIfEmpty:YES activate:YES];
+	if(self.selectedTabIndex > 0)
+		[self closeTabsAtIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, self.selectedTabIndex)] askToSaveChanges:YES createDocumentIfEmpty:YES activate:YES];
 }
 
 - (void)saveProjectState
@@ -1100,7 +1134,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		return NO;
 	}
 
-	NSArray<OakDocument*>* documentsToSave = [_documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES"]];
+	NSArray<OakDocument*>* documentsToSave = [self.documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES"]];
 	if(!documentsToSave.count)
 	{
 		[self saveProjectState];
@@ -1123,11 +1157,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	NSDictionary* userInfo = [aNotification userInfo];
 	NSString* path = userInfo[FileBrowserPathKey];
 
-	NSIndexSet* indexSet = [_documents indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
+	[self closeTabsPassingTest:^BOOL(OakDocument* doc){
 		return doc.isDocumentEdited == NO && path::is_child(to_s(doc.path), to_s(path));
-	}];
-
-	[self closeTabsAtIndexes:indexSet askToSaveChanges:NO createDocumentIfEmpty:YES activate:NO];
+	} askToSaveChanges:NO];
 }
 
 - (void)fileBrowserDidDuplicate:(NSNotification*)aNotification
@@ -1168,7 +1200,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	BOOL restoresSession = ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableSessionRestoreKey];
 
 	NSMutableArray<OakDocument*>* res = [NSMutableArray array];
-	for(OakDocument* doc in _documents)
+	for(OakDocument* doc in self.documents)
 	{
 		if(doc.isDocumentEdited && (doc.path || !restoresSession))
 			[res addObject:doc];
@@ -1324,6 +1356,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	if([keyPath hasSuffix:@"arrangedObjects.path"] || [keyPath hasSuffix:@"arrangedObjects.displayName"] || [keyPath hasSuffix:@"arrangedObjects.documentEdited"])
 	{
 		[self.tabBarView reloadData];
+		for(EditorPane* pane in self.editorSplitView.panes)
+			[pane.tabBarView reloadData];
 		[[self class] scheduleSessionBackup:self];
 	}
 }
@@ -1364,7 +1398,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)newDocumentInTab:(id)sender
 {
-	[self takeNewTabIndexFrom:[NSIndexSet indexSetWithIndex:_selectedTabIndex + 1]];
+	[self takeNewTabIndexFrom:[NSIndexSet indexSetWithIndex:self.selectedTabIndex + 1]];
 }
 
 - (IBAction)newDocumentInDirectory:(id)sender
@@ -1375,27 +1409,27 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	if(NSURL* url = [self.fileBrowser newFile:self])
 	{
 		OakDocument* doc = [OakDocumentController.sharedInstance documentWithPath:url.path];
-		[self insertDocuments:@[ doc ] atIndex:_selectedTabIndex + 1 selecting:doc andClosing:self.disposableDocument ? @[ self.disposableDocument ] : nil];
+		[self insertDocuments:@[ doc ] atIndex:self.selectedTabIndex + 1 selecting:doc andClosing:self.disposableDocument ? @[ self.disposableDocument ] : nil];
 		[self openAndSelectDocument:doc activate:NO];
 	}
 }
 
 - (IBAction)moveDocumentToNewWindow:(id)sender
 {
-	if(_documents.count > 1)
-		[self takeTabsToTearOffFrom:[NSIndexSet indexSetWithIndex:_selectedTabIndex]];
+	if(self.documents.count > 1)
+		[self takeTabsToTearOffFrom:[NSIndexSet indexSetWithIndex:self.selectedTabIndex]];
 }
 
 - (IBAction)mergeAllWindows:(id)sender
 {
-	NSMutableArray<OakDocument*>* documents = [_documents mutableCopy];
+	NSMutableArray<OakDocument*>* documents = [self.tabs mutableCopy];
 	for(DocumentWindowController* delegate in SortedControllers())
 	{
 		if(delegate != self && !delegate.window.isMiniaturized)
 			[documents addObjectsFromArray:delegate.documents];
 	}
 
-	self.documents = documents;
+	self.tabs = documents;
 
 	for(DocumentWindowController* delegate in SortedControllers())
 	{
@@ -1417,8 +1451,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (NSUUID*)disposableDocument
 {
-	if(_selectedTabIndex < _documents.count && is_disposable(_documents[_selectedTabIndex]))
-		return _documents[_selectedTabIndex].identifier;
+	if(self.selectedTabIndex < self.tabs.count && is_disposable(self.tabs[self.selectedTabIndex]))
+		return self.tabs[self.selectedTabIndex].identifier;
 	return nil;
 }
 
@@ -1446,14 +1480,14 @@ static NSDictionary* ContextDocument(OakDocument* document)
 - (void)insertDocuments:(NSArray<OakDocument*>*)documents atIndex:(NSInteger)index selecting:(OakDocument*)selectDocument andClosing:(NSArray<NSUUID*>*)closeDocuments
 {
 	NSSet<NSUUID*>* newUUIDs = [NSSet setWithArray:[documents valueForKey:@"identifier"]];
-	NSMutableSet<NSUUID*>* oldUUIDs = [NSMutableSet setWithArray:[self.documents valueForKey:@"identifier"]];
+	NSMutableSet<NSUUID*>* oldUUIDs = [NSMutableSet setWithArray:[self.tabs valueForKey:@"identifier"]];
 	[oldUUIDs minusSet:[NSSet setWithArray:closeDocuments]];
 
 	BOOL shouldReorder = ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableTabReorderingKey];
 	NSMutableArray<OakDocument*>* newDocuments = [NSMutableArray array];
-	for(NSUInteger i = 0; i <= _documents.count; ++i)
+	for(NSUInteger i = 0; i <= self.tabs.count; ++i)
 	{
-		if(i == MIN(index, _documents.count))
+		if(i == MIN(index, self.tabs.count))
 		{
 			NSMutableSet<NSUUID*>* didInsert = [NSMutableSet set];
 			for(NSUInteger j = 0; j < documents.count; ++j)
@@ -1466,20 +1500,20 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			}
 		}
 
-		if(i == _documents.count)
+		if(i == self.tabs.count)
 			break;
-		else if(shouldReorder && [newUUIDs containsObject:_documents[i].identifier])
+		else if(shouldReorder && [newUUIDs containsObject:self.tabs[i].identifier])
 			continue;
-		else if([closeDocuments containsObject:_documents[i].identifier])
+		else if([closeDocuments containsObject:self.tabs[i].identifier])
 			continue;
 
-		[newDocuments addObject:_documents[i]];
+		[newDocuments addObject:self.tabs[i]];
 	}
 
 	[NSAnimationContext runAnimationGroup:^(NSAnimationContext* context){
-		context.allowsImplicitAnimation = [self documents:self.documents hasCommonSubsequenceWithDocuments:newDocuments];
-		self.documents        = newDocuments;
-		self.selectedTabIndex = [_documents indexOfObject:selectDocument];
+		context.allowsImplicitAnimation = [self documents:self.tabs hasCommonSubsequenceWithDocuments:newDocuments];
+		self.tabs             = newDocuments;
+		self.selectedTabIndex = [self.tabs indexOfObject:selectDocument];
 	} completionHandler:^{
 	}];
 }
@@ -1510,7 +1544,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	NSMutableArray<NSUUID*>* tabsToClose = [NSMutableArray array];
 	if(closeOtherTabsFlag)
 	{
-		for(OakDocument* doc in self.documents)
+		for(OakDocument* doc in self.tabs)
 		{
 			if(!doc.isDocumentEdited && ![self isDocumentSticky:doc])
 				[tabsToClose addObject:doc.identifier];
@@ -1521,25 +1555,25 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		[tabsToClose addObject:uuid];
 	}
 
-	[self insertDocuments:documents atIndex:_selectedTabIndex + 1 selecting:documents.lastObject andClosing:tabsToClose];
+	[self insertDocuments:documents atIndex:self.selectedTabIndex + 1 selecting:documents.lastObject andClosing:tabsToClose];
 	[self openAndSelectDocument:documents.lastObject activate:activateFlag];
 
 	if(self.tabBarView && ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableTabAutoCloseKey])
 	{
-		NSInteger excessTabs = _documents.count - std::max<NSUInteger>(self.tabBarView.countOfVisibleTabs, 8);
+		NSInteger excessTabs = self.tabs.count - std::max<NSUInteger>(self.activeTabBarView.countOfVisibleTabs, 8);
 		if(excessTabs > 0)
 		{
 			std::multimap<NSInteger, NSUInteger> ranked;
-			for(NSUInteger i = 0; i < _documents.count; ++i)
-				ranked.emplace([OakDocumentController.sharedInstance lruRankForDocument:_documents[i]], i);
+			for(NSUInteger i = 0; i < self.tabs.count; ++i)
+				ranked.emplace([OakDocumentController.sharedInstance lruRankForDocument:self.tabs[i]], i);
 
 			NSSet<NSUUID*>* newUUIDs = [NSSet setWithArray:[documents valueForKey:@"identifier"]];
 
 			NSMutableIndexSet* indexSet = [NSMutableIndexSet indexSet];
 			for(auto const& pair : ranked)
 			{
-				OakDocument* doc = _documents[pair.second];
-				if(!doc.isDocumentEdited && ![self isDocumentSticky:doc] && doc.isOnDisk && ![newUUIDs containsObject:doc.identifier] && ![[self.editorSplitView paneBesides:self.documentView].document isEqual:doc])
+				OakDocument* doc = self.tabs[pair.second];
+				if(!doc.isDocumentEdited && ![self isDocumentSticky:doc] && doc.isOnDisk && ![newUUIDs containsObject:doc.identifier])
 					[indexSet addIndex:pair.second];
 				if([indexSet count] == excessTabs)
 					break;
@@ -1554,54 +1588,123 @@ static NSDictionary* ContextDocument(OakDocument* document)
 // = Editor Panes =
 // ================
 
-- (OakDocumentView*)newPane
+- (EditorPane*)newPane
 {
-	OakDocumentView* pane = [[OakDocumentView alloc] init];
-	pane.hideStatusBar     = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
-	pane.textView.delegate = self;
+	EditorPane* pane = [[EditorPane alloc] initWithDocumentView:[[OakDocumentView alloc] init]];
+	pane.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
+	pane.textView.delegate          = self;
+	pane.tabBarView.dataSource      = self;
+	pane.tabBarView.delegate        = self;
 	return pane;
 }
 
-- (OakDocumentView*)addPane
+- (EditorPane*)addPane
 {
-	OakDocumentView* pane = [self newPane];
+	EditorPane* pane = [self newPane];
 	[self.editorSplitView addPane:pane];
+	[self updateTabBars];
 	return pane;
 }
 
-- (void)closePane:(OakDocumentView*)pane
+- (void)detachFromPane:(EditorPane*)pane
 {
-	ASSERT(pane != self.documentView);
+	pane.textView.delegate     = nil;
+	pane.tabBarView.dataSource = nil;
+	pane.tabBarView.delegate   = nil;
+}
+
+// Also closes the pane’s tabs, so check for unsaved changes first.
+- (void)removePane:(EditorPane*)pane
+{
+	ASSERT(pane != self.activePane);
 
 	NSResponder* firstResponder = self.window.firstResponder;
 	if([firstResponder isKindOfClass:[NSView class]] && [(NSView*)firstResponder isDescendantOf:pane])
 		[self makeTextViewFirstResponder:self];
 
-	pane.textView.delegate = nil;
+	[self detachFromPane:pane];
+	[self setDocuments:nil inPane:pane];
 	[self.editorSplitView removePane:pane];
-	pane.document = nil;
+	pane.documentView.document = nil;
+	[self updateTabBars];
 }
 
 // Saving, the window title, the selected tab, etc. follow the active pane.
-- (void)activatePane:(OakDocumentView*)pane
+- (void)activatePane:(EditorPane*)pane
 {
-	if(!pane || pane == self.documentView)
+	if(!pane || pane == self.activePane)
 		return;
 
 	// A new pane has only a placeholder document until one is opened in it.
-	NSUInteger const tabIndex = [_documents indexOfObject:pane.document];
+	OakDocument* const document = pane.documentView.document;
+	NSUInteger const tabIndex   = [pane.documents indexOfObject:document];
 	if(tabIndex != NSNotFound)
 	{
 		_isActivatingPane = YES;
-		self.selectedDocument = pane.document;
+		self.selectedDocument = document;
 		_isActivatingPane = NO;
 	}
 
-	self.documentView = pane;
-	self.textView     = pane.textView;
+	self.activePane = pane;
+	self.textView   = pane.textView;
 
 	if(tabIndex != NSNotFound)
 		self.selectedTabIndex = tabIndex;
+	[self updateTouchBarButtons];
+}
+
+// The active pane if the document has a tab in both.
+- (EditorPane*)paneForDocument:(OakDocument*)document
+{
+	EditorPane* const otherPane = [self.editorSplitView paneBesides:self.activePane];
+	return ![self.tabs containsObject:document] && [otherPane.documents containsObject:document] ? otherPane : self.activePane;
+}
+
+- (EditorPane*)paneForTabBarView:(OakTabBarView*)aTabBarView
+{
+	for(EditorPane* pane in self.editorSplitView.panes)
+	{
+		if(pane.tabBarView == aTabBarView)
+			return pane;
+	}
+	return self.activePane;
+}
+
+// Tab commands act on the active pane, so this comes first for one from a tab bar.
+- (void)focusPaneOfTabBar:(id)sender
+{
+	EditorPane* const pane = [self paneForTabBarView:sender];
+	if(pane == self.activePane)
+		return;
+	[self activatePane:pane];
+	[self makeTextViewFirstResponder:self];
+}
+
+- (OakTabBarView*)activeTabBarView
+{
+	return self.editorSplitView.panes.count > 1 ? self.activePane.tabBarView : self.tabBarView;
+}
+
+- (void)updateTabBarVisibility
+{
+	BOOL const isSplit = self.editorSplitView.panes.count > 1;
+	for(EditorPane* pane in self.editorSplitView.panes)
+		pane.tabBarHidden = !isSplit;
+
+	BOOL const disableTabBarCollapsing = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableTabBarCollapsingKey];
+	self.titlebarViewController.hidden = isSplit || (!disableTabBarCollapsing && self.documents.count <= 1);
+}
+
+- (void)updateTabBars
+{
+	[self updateTabBarVisibility];
+	for(EditorPane* pane in self.editorSplitView.panes)
+	{
+		[pane.tabBarView reloadData];
+		pane.tabBarView.selectedTabIndex = pane.selectedTabIndex;
+	}
+	[self.tabBarView reloadData];
+	self.tabBarView.selectedTabIndex = self.selectedTabIndex;
 }
 
 - (void)textViewDidBecomeFirstResponder:(OakTextView*)textView
@@ -1627,14 +1730,14 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		}
 
 		// The pane may have closed while the document was loading.
-		if(OakDocumentView* sourcePane = [self.editorSplitView paneForTextView:textView])
+		if(EditorPane* sourcePane = [self.editorSplitView paneForTextView:textView])
 		{
 			[self activatePane:[self.editorSplitView paneBesides:sourcePane] ?: [self addPane]];
 
 			document.selection = selection;
-			if([_documents containsObject:document])
-					self.selectedTabIndex = [_documents indexOfObject:document];
-			else	[self insertDocuments:@[ document ] atIndex:_selectedTabIndex + 1 selecting:document andClosing:nil];
+			if([self.tabs containsObject:document])
+					self.selectedTabIndex = [self.tabs indexOfObject:document];
+			else	[self insertDocuments:@[ document ] atIndex:self.selectedTabIndex + 1 selecting:document andClosing:nil];
 			[self openAndSelectDocument:document activate:YES];
 		}
 		[document close];
@@ -1643,10 +1746,17 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)toggleSplitEditor:(id)sender
 {
-	if(OakDocumentView* otherPane = [self.editorSplitView paneBesides:self.documentView])
-		[self closePane:otherPane];
+	if(EditorPane* otherPane = [self.editorSplitView paneBesides:self.activePane])
+	{
+		// Keep the tabs, which may have unsaved changes.
+		NSArray<OakDocument*>* moved = [otherPane.documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT (SELF IN %@)", self.tabs]];
+		self.tabs = [self.tabs arrayByAddingObjectsFromArray:moved];
+		[self removePane:otherPane];
+	}
 	else if(self.selectedDocument)
+	{
 		[self textView:self.textView showDocumentInOtherPane:self.selectedDocument andSelect:self.textView.selectionString];
+	}
 }
 
 // ================
@@ -1661,7 +1771,16 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (void)openAndSelectDocument:(OakDocument*)document activate:(BOOL)activateFlag
 {
+	EditorPane* const pane = self.activePane;
 	[document loadModalForWindow:self.window completionHandler:^(OakDocumentIOResult result, NSString* errorMessage, oak::uuid_t const& filterUUID){
+		// The other pane became active while the document was loading.
+		if(result == OakDocumentIOResultSuccess && pane != self.activePane && [pane.documents containsObject:document] && [self.editorSplitView.panes containsObject:pane])
+		{
+			pane.documentView.document = document;
+			[document close];
+			return;
+		}
+
 		if(result == OakDocumentIOResultSuccess)
 		{
 			BOOL showBundleSuggestions = ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableBundleSuggestionsKey];
@@ -1685,10 +1804,10 @@ static NSDictionary* ContextDocument(OakDocument* document)
 						[NSNotificationCenter.defaultCenter removeObserver:documentCloseObserver];
 					}];
 
-					[installer showGrammars:grammars forView:_documentView completionHandler:^(SelectGrammarResponse response, BundleGrammar* grammar){
+					[installer showGrammars:grammars forView:self.documentView completionHandler:^(SelectGrammarResponse response, BundleGrammar* grammar){
 						if(response == SelectGrammarResponseInstall && grammar.bundle.isInstalled)
 						{
-							for(OakDocument* doc in _documents)
+							for(OakDocument* doc in self.documents)
 							{
 								if([doc isEqual:document] || [[doc proposedGrammars] containsObject:grammar])
 									doc.fileType = grammar.fileType;
@@ -1723,11 +1842,11 @@ static NSDictionary* ContextDocument(OakDocument* document)
 				show_command_error(to_s(errorMessage), filterUUID);
 
 			// Close the tab that failed to open
-			NSUInteger i = [_documents indexOfObject:document];
+			NSUInteger i = [self.tabs indexOfObject:document];
 			if(i != NSNotFound)
 				[self closeTabsAtIndexes:[NSIndexSet indexSetWithIndex:i] askToSaveChanges:NO createDocumentIfEmpty:self.keepsWindowWithoutDocuments activate:activateFlag];
 
-			if(_documents.count == 0)
+			if(self.documents.count == 0)
 				[self close];
 		}
 	}];
@@ -1774,7 +1893,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 					[documents addObject:newDocument];
 				}
 
-				[self insertDocuments:documents atIndex:_selectedTabIndex selecting:doc andClosing:nil];
+				[self insertDocuments:documents atIndex:self.selectedTabIndex selecting:doc andClosing:nil];
 			}
 
 			[self saveDocumentsUsingEnumerator:@[ doc ].objectEnumerator completionHandler:nil];
@@ -1805,12 +1924,12 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	if(OakDocument* document = [anEnumerator nextObject])
 	{
 		id token = [NSNotificationCenter.defaultCenter addObserverForName:OakDocumentWillShowAlertNotification object:document queue:nil usingBlock:^(NSNotification*){
-			NSUInteger i = [_documents indexOfObject:document];
-			if(i != NSNotFound && document.isLoaded)
+			if([self.documents containsObject:document] && document.isLoaded)
 			{
 				if(![document isEqual:self.selectedDocument])
 				{
-					self.selectedTabIndex = i;
+					[self activatePane:[self paneForDocument:document]];
+					self.selectedTabIndex = [self.tabs indexOfObject:document];
 					self.selectedDocument = document;
 				}
 
@@ -1849,7 +1968,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (IBAction)saveAllDocuments:(id)sender
 {
-	NSArray* documentsToSave = [_documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES"]];
+	NSArray* documentsToSave = [self.documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES"]];
 	[self saveDocumentsUsingEnumerator:[documentsToSave objectEnumerator] completionHandler:nil];
 }
 
@@ -1857,7 +1976,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 {
 	NSArray* documentsToSave = @[ ];
 	if(includeAllFlag)
-		documentsToSave = [_documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES AND path != NULL"]];
+		documentsToSave = [self.documents filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isDocumentEdited == YES AND path != NULL"]];
 	else if(self.selectedDocument && (self.selectedDocument.isDocumentEdited || !self.selectedDocument.isOnDisk))
 		documentsToSave = @[ self.selectedDocument ];
 
@@ -2256,9 +2375,36 @@ static NSDictionary* ContextDocument(OakDocument* document)
 // = Properties =
 // ==============
 
+- (OakDocumentView*)documentView                { return self.activePane.documentView; }
+- (NSArray<OakDocument*>*)tabs                  { return self.activePane.documents; }
+- (void)setTabs:(NSArray<OakDocument*>*)newTabs { [self setDocuments:newTabs inPane:self.activePane]; }
+
++ (BOOL)automaticallyNotifiesObserversOfDocuments
+{
+	return NO; // setDocuments:inPane: does
+}
+
+// The documents of all panes, each once.
+- (NSArray<OakDocument*>*)documents
+{
+	NSMutableOrderedSet<OakDocument*>* res = [NSMutableOrderedSet orderedSet];
+	for(EditorPane* pane in self.editorSplitView.panes)
+		[res addObjectsFromArray:pane.documents];
+	return res.array;
+}
+
+// Replaces the tabs of all panes, which leaves one pane.
 - (void)setDocuments:(NSArray<OakDocument*>*)newDocuments
 {
-	if(![_documents isEqualToArray:newDocuments]) [self.editorChanges record:@"documents" documentId:nil];
+	self.tabs = newDocuments;
+	if(EditorPane* otherPane = [self.editorSplitView paneBesides:self.activePane])
+		[self removePane:otherPane];
+}
+
+- (void)setDocuments:(NSArray<OakDocument*>*)newDocuments inPane:(EditorPane*)pane
+{
+	NSArray<OakDocument*>* const oldDocuments = pane.documents;
+	if(![oldDocuments isEqualToArray:newDocuments ?: @[ ]]) [self.editorChanges record:@"documents" documentId:nil];
 	for(OakDocument* document in newDocuments)
 	{
 		document.keepBackupFile = YES;
@@ -2269,26 +2415,24 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			document.directory = self.projectPath ?: self.defaultProjectPath;
 	}
 
-	for(OakDocument* document in _documents)
+	for(OakDocument* document in oldDocuments)
 		[document close];
 
-	_documents = newDocuments;
+	[self willChangeValueForKey:@"documents"];
+	pane.documents = newDocuments;
+	[self didChangeValueForKey:@"documents"];
 
-	// Closing the tab of the document in the other pane closes that pane.
-	OakDocumentView* otherPane = [self.editorSplitView paneBesides:self.documentView];
-	if(otherPane && ![_documents containsObject:otherPane.document])
-		[self closePane:otherPane];
-
-	if(_documents.count)
+	if(pane.documents.count)
 	{
-		[self.tabBarView reloadData];
-		if(self.tabBarView.selectedTabIndex == NSNotFound)
-			[self.tabBarView setSelectedTabIndex:MIN(_selectedTabIndex, _documents.count-1)];
+		for(OakTabBarView* tabBarView in pane == self.activePane ? @[ pane.tabBarView, self.tabBarView ] : @[ pane.tabBarView ])
+		{
+			[tabBarView reloadData];
+			if(tabBarView.selectedTabIndex == NSNotFound)
+				[tabBarView setSelectedTabIndex:MIN(pane.selectedTabIndex, pane.documents.count-1)];
+		}
 	}
 
-	BOOL disableTabBarCollapsingKey = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableTabBarCollapsingKey];
-	self.titlebarViewController.hidden = !disableTabBarCollapsingKey && self.documents.count <= 1;
-
+	[self updateTabBarVisibility];
 	[self updateTouchBarButtons];
 	[[self class] scheduleSessionBackup:self];
 }
@@ -2335,9 +2479,14 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	}
 }
 
+- (NSUInteger)selectedTabIndex
+{
+	return self.activePane.selectedTabIndex;
+}
+
 - (void)setSelectedTabIndex:(NSUInteger)newSelectedTabIndex
 {
-	_selectedTabIndex = newSelectedTabIndex;
+	self.activePane.selectedTabIndex = newSelectedTabIndex;
 	[self.tabBarView setSelectedTabIndex:newSelectedTabIndex];
 }
 
@@ -2358,11 +2507,11 @@ static NSDictionary* ContextDocument(OakDocument* document)
 // = OakTabBarViewDataSource =
 // ===========================
 
-- (NSUInteger)numberOfRowsInTabBarView:(OakTabBarView*)aTabBarView                         { return _documents.count; }
-- (NSString*)tabBarView:(OakTabBarView*)aTabBarView titleForIndex:(NSUInteger)anIndex      { return [self titleForDocument:_documents[anIndex] withSetting:kSettingsTabTitleKey]; }
-- (NSString*)tabBarView:(OakTabBarView*)aTabBarView pathForIndex:(NSUInteger)anIndex       { return _documents[anIndex].path ?: @""; }
-- (NSUUID*)tabBarView:(OakTabBarView*)aTabBarView UUIDForIndex:(NSUInteger)anIndex         { return _documents[anIndex].identifier; }
-- (BOOL)tabBarView:(OakTabBarView*)aTabBarView isEditedAtIndex:(NSUInteger)anIndex         { return _documents[anIndex].isDocumentEdited; }
+- (NSUInteger)numberOfRowsInTabBarView:(OakTabBarView*)aTabBarView                         { return [self paneForTabBarView:aTabBarView].documents.count; }
+- (NSString*)tabBarView:(OakTabBarView*)aTabBarView titleForIndex:(NSUInteger)anIndex      { return [self titleForDocument:[self paneForTabBarView:aTabBarView].documents[anIndex] withSetting:kSettingsTabTitleKey]; }
+- (NSString*)tabBarView:(OakTabBarView*)aTabBarView pathForIndex:(NSUInteger)anIndex       { return [self paneForTabBarView:aTabBarView].documents[anIndex].path ?: @""; }
+- (NSUUID*)tabBarView:(OakTabBarView*)aTabBarView UUIDForIndex:(NSUInteger)anIndex         { return [self paneForTabBarView:aTabBarView].documents[anIndex].identifier; }
+- (BOOL)tabBarView:(OakTabBarView*)aTabBarView isEditedAtIndex:(NSUInteger)anIndex         { return [self paneForTabBarView:aTabBarView].documents[anIndex].isDocumentEdited; }
 
 // ==============================
 // = OakTabBarView Context Menu =
@@ -2373,7 +2522,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	id res = [sender respondsToSelector:@selector(representedObject)] ? [sender representedObject] : sender;
 	if([res isKindOfClass:[NSIndexSet class]])
 		return res;
-	else if(_documents.count)
+	else if(self.tabs.count)
 		return [NSIndexSet indexSetWithIndex:self.selectedTabIndex];
 	return nil;
 }
@@ -2398,7 +2547,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 {
 	if(NSIndexSet* indexSet = [self tryObtainIndexSetFrom:sender])
 	{
-		NSArray<OakDocument*>* documents = [_documents objectsAtIndexes:indexSet];
+		NSArray<OakDocument*>* documents = [self.tabs objectsAtIndexes:indexSet];
 		if(documents.count == 1)
 		{
 			DocumentWindowController* controller = [DocumentWindowController new];
@@ -2416,15 +2565,16 @@ static NSDictionary* ContextDocument(OakDocument* document)
 {
 	if(NSIndexSet* indexSet = [self tryObtainIndexSetFrom:sender])
 	{
-		for(OakDocument* doc in [_documents objectsAtIndexes:indexSet])
+		for(OakDocument* doc in [self.tabs objectsAtIndexes:indexSet])
 			[self setDocument:doc sticky:![self isDocumentSticky:doc]];
 	}
 }
 
 - (NSMenu*)menuForTabBarView:(OakTabBarView*)aTabBarView
 {
+	[self focusPaneOfTabBar:aTabBarView];
 	NSInteger tabIndex = aTabBarView.tag;
-	NSInteger total    = _documents.count;
+	NSInteger total    = self.tabs.count;
 
 	NSMutableIndexSet* newTabAtTab   = tabIndex == -1 ? [NSMutableIndexSet indexSetWithIndex:total] : [NSMutableIndexSet indexSetWithIndex:tabIndex + 1];
 	NSMutableIndexSet* clickedTab    = tabIndex == -1 ? [NSMutableIndexSet indexSet] : [NSMutableIndexSet indexSetWithIndex:tabIndex];
@@ -2439,9 +2589,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		// No need to modify leftSideTabs
 	}
 
-	for(NSUInteger i = 0; i < _documents.count; ++i)
+	for(NSUInteger i = 0; i < self.tabs.count; ++i)
 	{
-		if([self isDocumentSticky:_documents[i]])
+		if([self isDocumentSticky:self.tabs[i]])
 		{
 			[otherTabs removeIndex:i];
 			[rightSideTabs removeIndex:i];
@@ -2449,10 +2599,10 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		}
 	}
 
-	SEL closeSingleTabSelector = tabIndex == _selectedTabIndex ? @selector(performCloseTab:) : @selector(takeTabsToCloseFrom:);
+	SEL closeSingleTabSelector = tabIndex == self.selectedTabIndex ? @selector(performCloseTab:) : @selector(takeTabsToCloseFrom:);
 	MBMenu const items = {
 		{ @"New Tab",                  @selector(takeNewTabIndexFrom:),    .representedObject = newTabAtTab   },
-		{ @"Move Tab to New Window",   @selector(takeTabsToTearOffFrom:),  .representedObject = total > 1 ? clickedTab : [NSIndexSet indexSet] },
+		{ @"Move Tab to New Window",   @selector(takeTabsToTearOffFrom:),  .representedObject = self.documents.count > 1 ? clickedTab : [NSIndexSet indexSet] },
 		{ /* -------- */ },
 		{ @"Close Tab",                closeSingleTabSelector,                                                                           .representedObject = clickedTab    },
 		{ @"Close Other Tabs",         @selector(takeTabsToCloseFrom:),                                                                  .representedObject = otherTabs     },
@@ -2479,20 +2629,23 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (BOOL)tabBarView:(OakTabBarView*)aTabBarView shouldSelectIndex:(NSUInteger)anIndex
 {
-	[self openAndSelectDocument:_documents[anIndex] activate:YES];
+	[self focusPaneOfTabBar:aTabBarView];
+	[self openAndSelectDocument:self.tabs[anIndex] activate:YES];
 	self.selectedTabIndex = anIndex;
 	return YES;
 }
 
 - (void)tabBarView:(OakTabBarView*)aTabBarView didDoubleClickIndex:(NSUInteger)anIndex
 {
-	if(_documents.count > 1)
+	[self focusPaneOfTabBar:aTabBarView];
+	if(self.documents.count > 1)
 		[self takeTabsToTearOffFrom:[NSMutableIndexSet indexSetWithIndex:anIndex]];
 }
 
 - (void)tabBarViewDidDoubleClick:(OakTabBarView*)aTabBarView
 {
-	[self takeNewTabIndexFrom:[NSIndexSet indexSetWithIndex:_documents.count]];
+	[self focusPaneOfTabBar:aTabBarView];
+	[self takeNewTabIndexFrom:[NSIndexSet indexSetWithIndex:self.tabs.count]];
 }
 
 // ================
@@ -2505,7 +2658,20 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	if(!srcDocument)
 		return NO;
 
+	EditorPane* const sourcePane = sourceTabBar.delegate == self ? [self paneForTabBarView:sourceTabBar] : nil;
+	[self focusPaneOfTabBar:destTabBar];
 	[self insertDocuments:@[ srcDocument ] atIndex:droppedIndex selecting:self.selectedDocument andClosing:@[ srcDocument.identifier ]];
+
+	if(operation == NSDragOperationMove && sourcePane && sourcePane != self.activePane)
+	{
+		EditorPane* const destPane = self.activePane;
+		[self activatePane:sourcePane];
+		[self closeTabsAtIndexes:[NSIndexSet indexSetWithIndex:dragIndex] askToSaveChanges:NO createDocumentIfEmpty:NO activate:NO];
+		[self activatePane:destPane];
+		self.selectedTabIndex = [self.tabs indexOfObject:srcDocument];
+		[self openAndSelectDocument:srcDocument activate:YES];
+		return YES;
+	}
 
 	if(operation == NSDragOperationMove && sourceTabBar != destTabBar)
 	{
@@ -2514,6 +2680,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			if(delegate == sourceTabBar.delegate)
 			{
 				BOOL wasSelected = dragIndex == sourceTabBar.selectedTabIndex;
+				[delegate focusPaneOfTabBar:sourceTabBar];
 
 				if(delegate.keepsWindowWithoutDocuments || delegate.documents.count > 1)
 						[delegate closeTabsAtIndexes:[NSIndexSet indexSetWithIndex:dragIndex] askToSaveChanges:NO createDocumentIfEmpty:YES activate:YES];
@@ -2521,7 +2688,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 				if(wasSelected)
 				{
-					self.selectedTabIndex = [self.documents indexOfObject:srcDocument];
+					self.selectedTabIndex = [self.tabs indexOfObject:srcDocument];
 					[self openAndSelectDocument:srcDocument activate:YES];
 				}
 
@@ -2533,9 +2700,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	return YES;
 }
 
-- (IBAction)selectNextTab:(id)sender            { self.selectedTabIndex = (_selectedTabIndex + 1) % _documents.count;                    [self openAndSelectDocument:_documents[_selectedTabIndex] activate:YES]; }
-- (IBAction)selectPreviousTab:(id)sender        { self.selectedTabIndex = (_selectedTabIndex + _documents.count - 1) % _documents.count; [self openAndSelectDocument:_documents[_selectedTabIndex] activate:YES]; }
-- (IBAction)takeSelectedTabIndexFrom:(id)sender { self.selectedTabIndex = [sender tag];                                                  [self openAndSelectDocument:_documents[_selectedTabIndex] activate:YES]; }
+- (IBAction)selectNextTab:(id)sender            { self.selectedTabIndex = (self.selectedTabIndex + 1) % self.tabs.count;                    [self openAndSelectDocument:self.tabs[self.selectedTabIndex] activate:YES]; }
+- (IBAction)selectPreviousTab:(id)sender        { self.selectedTabIndex = (self.selectedTabIndex + self.tabs.count - 1) % self.tabs.count; [self openAndSelectDocument:self.tabs[self.selectedTabIndex] activate:YES]; }
+- (IBAction)takeSelectedTabIndexFrom:(id)sender { self.selectedTabIndex = [sender tag];                                                  [self openAndSelectDocument:self.tabs[self.selectedTabIndex] activate:YES]; }
 
 // ==================
 // = OakFileBrowser =
@@ -2557,10 +2724,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	if(![anURL isFileURL])
 		return;
 
-	NSIndexSet* indexSet = [_documents indexesOfObjectsPassingTest:^BOOL(OakDocument* doc, NSUInteger idx, BOOL* stop){
-		return [doc.path isEqualToString:anURL.path];
-	}];
-	[self closeTabsAtIndexes:indexSet askToSaveChanges:YES createDocumentIfEmpty:YES activate:NO];
+	[self closeTabsPassingTest:^BOOL(OakDocument* doc){ return [doc.path isEqualToString:anURL.path]; } askToSaveChanges:YES];
 }
 
 - (void)setFileBrowserVisible:(BOOL)makeVisibleFlag
@@ -2971,7 +3135,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 - (BOOL)treatAsProjectWindow
 {
-	return self.projectPath && (self.fileBrowserVisible || _documents.count > 1);
+	return self.projectPath && (self.fileBrowserVisible || self.documents.count > 1);
 }
 
 - (NSPoint)positionForWindowUnderCaret
@@ -3004,7 +3168,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	std::string const documentBase = path::strip_extensions(documentName);
 
 	std::set<std::string> candidates = { documentName };
-	for(OakDocument* document in _documents)
+	for(OakDocument* document in self.documents)
 	{
 		if(documentDir == path::parent(to_s(document.path)) && documentBase == path::strip_extensions(path::name(to_s(document.path))))
 			candidates.insert(path::name(to_s(document.path)));
@@ -3019,7 +3183,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	settings_t const settings = settings_for_path(to_s(self.selectedDocument.virtualPath ?: self.selectedDocument.path), to_s(self.selectedDocument.fileType) + " " + to_s(self.scopeAttributes), path::parent(documentPath), map);
 	std::string const customCandidate = settings.get(kSettingsRelatedFilePathKey, NULL_STR);
 
-	if(customCandidate != NULL_STR && customCandidate != documentPath && ([_documents indexOfObjectPassingTest:^BOOL(OakDocument* doc, NSUInteger, BOOL*){ return customCandidate == to_s(doc.path); }] != NSNotFound || path::exists(customCandidate)))
+	if(customCandidate != NULL_STR && customCandidate != documentPath && ([self.documents indexOfObjectPassingTest:^BOOL(OakDocument* doc, NSUInteger, BOOL*){ return customCandidate == to_s(doc.path); }] != NSNotFound || path::exists(customCandidate)))
 		return [self openItems:@[ @{ @"path": [NSString stringWithCxxString:customCandidate] } ] closingOtherTabs:NO activate:YES];
 
 	for(auto const& entry : path::entries(documentDir))
@@ -3070,7 +3234,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	}
 
 	int i = 0;
-	for(OakDocument* document in _documents)
+	for(OakDocument* document in self.tabs)
 	{
 		NSMenuItem* item = [aMenu addItemWithTitle:document.displayName action:@selector(takeSelectedTabIndexFrom:) keyEquivalent:i < 8 ? [NSString stringWithFormat:@"%c", '1' + i] : @""];
 		item.tag     = i;
@@ -3080,7 +3244,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			item.image = [document.icon copy];
 			item.image.size = NSMakeSize(16, 16);
 		}
-		if(i == _selectedTabIndex)
+		if(i == self.selectedTabIndex)
 			item.state = NSControlStateValueOn;
 		else if(document.isDocumentEdited)
 			item.modifiedState = YES;
@@ -3096,8 +3260,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		[aMenu addItem:[NSMenuItem separatorItem]];
 
 		NSMenuItem* item = [aMenu addItemWithTitle:@"Last Tab" action:@selector(takeSelectedTabIndexFrom:) keyEquivalent:@"9"];
-		item.tag     = _documents.count-1;
-		item.toolTip = _documents.lastObject.displayName;
+		item.tag     = self.tabs.count-1;
+		item.toolTip = self.tabs.lastObject.displayName;
 	}
 }
 
@@ -3146,9 +3310,9 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	else if(delegateToFileBrowser.find([menuItem action]) != delegateToFileBrowser.end())
 		active = self.fileBrowserVisible && [self.fileBrowser validateMenuItem:menuItem];
 	else if([menuItem action] == @selector(moveDocumentToNewWindow:))
-		active = _documents.count > 1;
+		active = self.documents.count > 1;
 	else if([menuItem action] == @selector(selectNextTab:) || [menuItem action] == @selector(selectPreviousTab:))
-		active = _documents.count > 1;
+		active = self.tabs.count > 1;
 	else if([menuItem action] == @selector(revealFileInProject:) || [menuItem action] == @selector(revealFileInProjectByExpandingAncestors:))
 	{
 		active = self.selectedDocument.path != nil;
@@ -3163,11 +3327,11 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	else if([menuItem action] == @selector(takeProjectPathFrom:))
 		[menuItem setState:[self.defaultProjectPath isEqualToString:[menuItem representedObject]] ? NSControlStateValueOn : NSControlStateValueOff];
 	else if([menuItem action] == @selector(performCloseOtherTabsXYZ:))
-		active = _documents.count > 1;
+		active = self.tabs.count > 1;
 	else if([menuItem action] == @selector(performCloseTabsToTheRight:))
-		active = _selectedTabIndex + 1 < _documents.count;
+		active = self.selectedTabIndex + 1 < self.tabs.count;
 	else if([menuItem action] == @selector(performCloseTabsToTheLeft:))
-		active = _selectedTabIndex > 0;
+		active = self.selectedTabIndex > 0;
 	else if([menuItem action] == @selector(performBundleItemWithUUIDStringFrom:))
 		active = [_textView validateMenuItem:menuItem];
 
@@ -3178,7 +3342,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		{
 			active = [indexSet count] != 0;
 			if(active && [menuItem action] == @selector(toggleSticky:))
-				[menuItem setState:[self isDocumentSticky:_documents[indexSet.firstIndex]] ? NSControlStateValueOn : NSControlStateValueOff];
+				[menuItem setState:[self isDocumentSticky:self.tabs[indexSet.firstIndex]] ? NSControlStateValueOn : NSControlStateValueOff];
 		}
 	}
 
@@ -3220,7 +3384,7 @@ static NSTouchBarItemIdentifier kTouchBarFindItemIdentifier      = @"com.macroma
 
 - (void)updateTouchBarButtons
 {
-	_previousNextTouchBarControl.enabled = _documents.count > 1;
+	_previousNextTouchBarControl.enabled = self.tabs.count > 1;
 }
 
 - (NSTouchBarItem*)touchBar:(NSTouchBar*)touchBar makeItemForIdentifier:(NSTouchBarItemIdentifier)identifier
@@ -3232,7 +3396,7 @@ static NSTouchBarItemIdentifier kTouchBarFindItemIdentifier      = @"com.macroma
 		{
 			_previousNextTouchBarControl = [NSSegmentedControl segmentedControlWithImages:@[ [NSImage imageNamed:NSImageNameTouchBarGoBackTemplate], [NSImage imageNamed:NSImageNameTouchBarGoForwardTemplate] ] trackingMode:NSSegmentSwitchTrackingMomentary target:self action:@selector(didClickPreviousNextTouchBarControl:)];
 			_previousNextTouchBarControl.segmentStyle = NSSegmentStyleSeparated;
-			_previousNextTouchBarControl.enabled      = _documents.count > 1;
+			_previousNextTouchBarControl.enabled      = self.tabs.count > 1;
 		}
 
 		res = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
@@ -3512,7 +3676,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 	res[@"fileBrowserWidth"]   = @(self.fileBrowserWidth);
 
 	NSMutableArray* docs = [NSMutableArray array];
-	for(OakDocument* document in _documents)
+	for(OakDocument* document in self.documents)
 	{
 		if(!includeUntitled && (!document.path || !path::exists(to_s(document.path))))
 			continue;
@@ -3742,7 +3906,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 {
 	DocumentWindowController* controller = [self findOrCreateController:documents project:projectUUID];
 	BOOL hasDisposable = controller.disposableDocument ? YES : NO;
-	OakDocument* documentToSelect = controller.documents.count <= (hasDisposable ? 1 : 0) ? documents.firstObject : documents.lastObject;
+	OakDocument* documentToSelect = controller.tabs.count <= (hasDisposable ? 1 : 0) ? documents.firstObject : documents.lastObject;
 	[controller insertDocuments:documents atIndex:controller.selectedTabIndex + 1 selecting:documentToSelect andClosing:hasDisposable ? @[ controller.disposableDocument ] : nil];
 	return controller;
 }
@@ -3771,7 +3935,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 
 	DocumentWindowController* controller = [self controllerWithDocuments:someDocument project:projectUUID];
 	[controller bringToFront];
-	[controller openAndSelectDocument:controller.documents[controller.selectedTabIndex] activate:YES];
+	[controller openAndSelectDocument:controller.tabs[controller.selectedTabIndex] activate:YES];
 
 	// If we launch TextMate with a document to open and there are also session to restore
 	// then the document window ends up behind all the other windows, despite being active
@@ -3825,7 +3989,7 @@ static NSSet<NSUUID*>* BackedUpDocumentIdentifiers (NSString* sessionFolder)
 		controller.documents          = @[ [OakDocumentController.sharedInstance untitledDocument] ];
 
 		[controller.fileBrowser goToURL:[NSURL fileURLWithPath:folder]];
-		[controller openAndSelectDocument:controller.documents[controller.selectedTabIndex] activate:YES];
+		[controller openAndSelectDocument:controller.tabs[controller.selectedTabIndex] activate:YES];
 	}
 	// A project opens with the terminal panel hidden, also in a reused window
 	// whose panel shows; a running shell keeps running.

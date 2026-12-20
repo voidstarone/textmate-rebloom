@@ -15,12 +15,12 @@ extern NSNotificationName const DocumentWindowControllerScopeContextDidChangeNot
 @property (nonatomic, readonly) NSString*                        projectPath; // effectiveProjectPath
 @property (nonatomic, readonly) NSString*                        untitledSavePath;
 
-@property (nonatomic, readonly) NSArray<OakDocument*>*           documents;
+@property (nonatomic, readonly) NSArray<OakDocument*>*           documents;              // of both panes when split
 @property (nonatomic, readonly) OakDocument*                     selectedDocument;
 @property (nonatomic, readonly) OakTextView*                      textView;
 @property (nonatomic, readonly) NSString*                        projectScopeAttributes; // Project-level subset of scopeAttributes: attr.scm.git, attr.project.cargo, project settings, …
 @property (nonatomic, readonly) BOOL                             scopeAttributesPending; // YES while project attributes (attr.project.*) are being rescanned
-@property (nonatomic) NSUInteger                                 selectedTabIndex;
+@property (nonatomic) NSUInteger                                 selectedTabIndex; // in the pane with focus
 
 @property (nonatomic) BOOL                                       fileBrowserVisible;
 @property (nonatomic, readonly) BOOL                             keepsWindowWithoutDocuments; // file browser or terminal sessions still make the window useful

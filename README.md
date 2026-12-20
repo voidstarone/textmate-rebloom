@@ -11,7 +11,7 @@ Added features:
 - Repository history: a commit graph of local branches and worktrees, coloured to match a sidebar of branch pills ([docs](docs/history.md)).
 - Reworked projects panel ([docs](docs/project-popup.md)).
 - Surfaced scoped bundles in the top menu for faster access.
-- Split editor with two panes: with a language server (`lspCommand` in `.tm_properties`), ⌘-click goes to a definition in the same pane and ⌥-click shows it in the other one. Implementations are included; if there are several places, a menu lists them, and pressing a number picks one. Right-click a name for these and its references, callers, quick help, rename and code actions. View → Show Split Editor opens and closes the second pane.
+- Split editor with two panes: with a language server (`lspCommand` in `.tm_properties`), ⌘-click goes to a definition in the same pane and ⌥-click or ⌥⌘-click shows it in the other one. On the definition itself, both show its references. Implementations are included; if there are several places, a menu lists them, and pressing a number picks one. Right-click a name for these and its references, callers, quick help, rename and code actions. View → Show Split Editor opens and closes the second pane. Each pane has its own tab bar; drag the line between the panes to resize them. A new second pane gets half of the space, or less if the first one would have under 80 columns.
 
 ## Building
 

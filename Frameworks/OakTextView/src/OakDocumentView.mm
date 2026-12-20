@@ -100,6 +100,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		_statusBar.delegate = self;
 		_statusBar.target = self;
 
+		self.clipsToBounds = YES;
 		OakAddAutoLayoutViewsToSuperview(@[ gutterScrollView, gutterDividerView, textScrollView, _statusBar ], self);
 		OakSetupKeyViewLoop(@[ self, _textView, _statusBar ]);
 
@@ -118,6 +119,12 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	return self;
 }
 
+- (CGFloat)widthForColumns:(NSUInteger)columns
+{
+	CGFloat const scrollerWidth = textScrollView.scrollerStyle == NSScrollerStyleLegacy ? [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleLegacy] : 0;
+	return gutterView.intrinsicContentSize.width + gutterDividerView.fittingSize.width + [_textView widthForColumns:columns] + scrollerWidth;
+}
+
 - (void)updateConstraints
 {
 	[self removeConstraints:[self constraints]];
@@ -131,7 +138,8 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	if(_statusBar)
 	{
 		[stackedViews addObject:_statusBar];
-		[self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[_statusBar]|" options:0 metrics:nil views:NSDictionaryOfVariableBindings(_statusBar)]];
+		// In a narrow pane the status bar is cut off rather than making the pane wider.
+		[self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[_statusBar]-(0@480)-|" options:0 metrics:nil views:NSDictionaryOfVariableBindings(_statusBar)]];
 	}
 
 	[self addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[gutterScrollView(==gutterView)][gutterDividerView][textScrollView(>=100)]|" options:NSLayoutFormatAlignAllTop|NSLayoutFormatAlignAllBottom metrics:nil views:NSDictionaryOfVariableBindings(gutterScrollView, gutterView, gutterDividerView, textScrollView)]];
