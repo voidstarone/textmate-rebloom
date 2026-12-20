@@ -1083,7 +1083,7 @@ static void* kOakTabViewSelectedContext  = &kOakTabViewSelectedContext;
 		}
 		else
 		{
-			item.image = [[NSWorkspace.sharedWorkspace iconForContentType:UTTypeData] copy];
+			item.image = [TMFileReference.genericFileImage copy];
 			item.image.size = NSMakeSize(16, 16);
 		}
 

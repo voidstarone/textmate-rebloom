@@ -12,6 +12,7 @@ Before anything is installed, a summary lists what each extension adds, and what
 | Language configurations | Settings for comments, bracket highlighting, typing pairs, indentation, folding, and what Return inserts (“on enter” rules) |
 | Snippets | Snippets with the same tab triggers, limited to the same languages |
 | Color themes | Themes, in **View → Theme** |
+| File icon themes | Icons for the file browser, in **Settings → Projects → File icons** |
 
 Everything else needs VS Code to run the extension's code: commands, completion, debuggers, views, and so on. An extension that only has those can't be installed, unless its language server is known to TextMate.
 
@@ -42,6 +43,20 @@ Differences from VS Code:
 
 - A rule with a regular expression that TextMate can't use is left out, and the summary gives their number.
 - VS Code ignores brackets in strings and comments when matching the rules, and in embedded code only looks at the text in the language of the caret. TextMate always matches the whole line.
+
+## File icon themes
+
+Choose an installed theme in **Settings → Projects → File icons**; **Default** has the standard icons. The theme is used for the file browser, and wherever else TextMate shows the icon of a file, such as Open Quickly, search results and menus. Source control badges and the badge of links are shown on top.
+
+An icon is looked up as in VS Code: by file name, then by extension (the longest first), then by language, and last the theme's icon for any file. Folders go by name, and can have another icon when expanded. The theme's variants for light appearance and for increased contrast are used when they apply.
+
+- The language of a file follows from its name: from the file types of the installed grammars, also those of VS Code extensions. Settings such as `fileType` in `.tm_properties` and the content of the file are not considered, and without a grammar for it, a file has no language.
+- Icons can be SVG, PNG, JPEG, GIF or WebP images, or characters in a font (WOFF, WOFF2, TrueType or OpenType). Images that refer to other files or to the web are left out, and the summary gives the number of icons that can't be used.
+- SVG images are drawn by macOS, which blurs the parts that use a `<mask>`.
+- When a theme has no icon for a file or folder, the standard one is shown. Applications and volumes always have their own.
+- Product icon themes, for VS Code's own buttons, are not supported. Neither is hiding the disclosure triangles, which some themes ask for.
+
+When the bundle with the chosen theme is removed, the standard icons are used. Installing it again brings the theme back.
 
 ## Languages you already have
 

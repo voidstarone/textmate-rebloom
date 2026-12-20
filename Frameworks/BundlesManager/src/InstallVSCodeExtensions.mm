@@ -149,6 +149,8 @@ static NSString* Describe (VSCodeInstallCandidate* candidate)
 		[parts addObject:Count(conversion.snippetCount, @"snippet")];
 	if(conversion.themeCount)
 		[parts addObject:Count(conversion.themeCount, @"theme")];
+	if(conversion.iconThemeCount)
+		[parts addObject:Count(conversion.iconThemeCount, @"file icon theme")];
 	[lines addObject:[@"• " stringByAppendingString:parts.count ? [@"Adds " stringByAppendingString:[parts componentsJoinedByString:@", "]] : (candidate.server ? @"Adds only a language server" : @"Has nothing that TextMate can use")]];
 
 	if(candidate.server)
@@ -190,7 +192,7 @@ static BOOL ConfirmInstall (NSArray<VSCodeInstallCandidate*>* candidates, NSUInt
 	if(installableCount == 0)
 	{
 		alert.messageText     = candidates.count == 1 ? @"The VS Code extension can’t be installed." : @"None of the VS Code extensions can be installed.";
-		alert.informativeText = @"Grammars, language configurations, snippets and color themes can be used. Extensions that only run code can’t.";
+		alert.informativeText = @"Grammars, language configurations, snippets, color themes and file icon themes can be used. Extensions that only run code can’t.";
 		[alert addButtonWithTitle:@"OK"];
 		[alert runModal];
 		return NO;

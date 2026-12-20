@@ -165,6 +165,7 @@ add_subdirectory(Frameworks/lsp)
 # === GUI frameworks ===
 add_subdirectory(Frameworks/OakAppKit)
 add_subdirectory(Frameworks/TMFileReference)
+add_subdirectory(Frameworks/IconTheme)
 add_subdirectory(Frameworks/Preferences)
 add_subdirectory(Frameworks/OakTabBarView)
 add_subdirectory(Frameworks/OakFilterList)

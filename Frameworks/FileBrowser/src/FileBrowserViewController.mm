@@ -106,6 +106,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 @property (nonatomic) BOOL showExcludedItems;
 
 @property (nonatomic) TMFileReference* fileReference;
+@property (nonatomic, readonly) NSImage* locationImage;
 @property (nonatomic, readonly) NSArray<FileItem*>* selectedItems;
 @property (nonatomic, readonly) NSArray<FileItem*>* previewableItems;
 
@@ -201,7 +202,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		_currentLocationMenuItem = [[NSMenuItem alloc] initWithTitle:@"" action:@selector(takeURLFrom:) keyEquivalent:@""];
 		_currentLocationMenuItem.target = self;
 		[_currentLocationMenuItem bind:NSTitleBinding toObject:self withKeyPath:@"fileItem.displayName" options:nil];
-		[_currentLocationMenuItem bind:NSImageBinding toObject:self withKeyPath:@"fileReference.image" options:nil];
+		[_currentLocationMenuItem bind:NSImageBinding toObject:self withKeyPath:@"locationImage" options:nil];
 
 		NSOutlineView* outlineView = _fileBrowserView.outlineView;
 		outlineView.dataSource   = self;
@@ -1658,6 +1659,16 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 // = Loading/Expanding Items =
 // ===========================
 
++ (NSSet*)keyPathsForValuesAffectingLocationImage
+{
+	return [NSSet setWithObject:@"fileReference.image"];
+}
+
+- (NSImage*)locationImage
+{
+	return [self.fileReference imageWithTraits:TMFileTraitDirectory|TMFileTraitRoot];
+}
+
 - (void)setFileItem:(FileItem*)item
 {
 	if(_fileItem)
@@ -1714,7 +1725,16 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 {
 	FileItem* item = aNotification.userInfo[@"NSObject"];
 	[self loadChildrenForItem:item expandChildren:_expandingChildrenCounter > 0];
+	[self updateExpandedStateForItem:item];
 	[self invalidateRestorableState];
+}
+
+- (void)updateExpandedStateForItem:(FileItem*)item
+{
+	NSInteger row = [self.outlineView rowForItem:item];
+	FileItemTableCellView* view = row != -1 ? [self.outlineView viewAtColumn:0 row:row makeIfNecessary:NO] : nil;
+	if([view isKindOfClass:[FileItemTableCellView class]])
+		view.expanded = [self.outlineView isItemExpanded:item];
 }
 
 - (void)loadChildrenForItem:(FileItem*)item expandChildren:(BOOL)flag
@@ -1929,6 +1949,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 - (void)outlineViewItemDidCollapse:(NSNotification*)aNotification
 {
 	_nestedCollapsingChildrenCounter -= 1;
+	[self updateExpandedStateForItem:aNotification.userInfo[@"NSObject"]];
 
 	if(_nestedCollapsingChildrenCounter == 0)
 		[self invalidateRestorableState];
@@ -2096,6 +2117,7 @@ static NSMutableIndexSet* MutableLongestCommonSubsequence (NSArray* lhs, NSArray
 		res.closeButton.action = @selector(takeItemToCloseFrom:);
 		res.textField.delegate = self;
 	}
+	res.expanded = [outlineView isItemExpanded:item];
 	return res;
 }
 

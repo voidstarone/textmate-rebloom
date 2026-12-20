@@ -1,6 +1,7 @@
 #import "VSCodeExtension.h"
 #import "VSCodeSnippet.h"
 #import "InstallVSCodeExtensions.h"
+#import "VSCodeIconTheme.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <bundles/bundles.h>
 #import <regexp/regexp.h>
@@ -512,6 +513,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 @property (nonatomic, readwrite) NSUInteger settingsCount;
 @property (nonatomic, readwrite) NSUInteger snippetCount;
 @property (nonatomic, readwrite) NSUInteger themeCount;
+@property (nonatomic, readwrite) NSUInteger iconThemeCount;
 @property (nonatomic, readonly) NSMutableArray<NSString*>* mutableScopes;
 @property (nonatomic, readonly) NSMutableArray<NSString*>* mutableDisabledScopes;
 @property (nonatomic, readonly) NSMutableArray<NSString*>* mutableProblems;
@@ -532,7 +534,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 - (NSArray<NSString*>*)scopes         { return _mutableScopes; }
 - (NSArray<NSString*>*)disabledScopes { return _mutableDisabledScopes; }
 - (NSArray<NSString*>*)problems       { return _mutableProblems; }
-- (BOOL)isEmpty                       { return _grammarCount + _settingsCount + _snippetCount + _themeCount == 0; }
+- (BOOL)isEmpty                       { return _grammarCount + _settingsCount + _snippetCount + _themeCount + _iconThemeCount == 0; }
 @end
 
 // ================
@@ -681,7 +683,6 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 		@[ @"debuggers",         @"debugger",          @"debuggers"           ],
 		@[ @"taskDefinitions",   @"task type",         @"task types"          ],
 		@[ @"customEditors",     @"custom editor",     @"custom editors"      ],
-		@[ @"iconThemes",        @"icon theme",        @"icon themes"         ],
 		@[ @"productIconThemes", @"product icon theme", @"product icon themes" ],
 	];
 	for(NSArray<NSString*>* kind in kinds)
@@ -706,11 +707,13 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	if(![self writeGrammarsWithWriter:writer scopeProviders:scopeProviders conversion:conversion error:error]
 	|| ![self writeSettingsWithWriter:writer conversion:conversion error:error]
 	|| ![self writeSnippetsWithWriter:writer menuItems:menuItems conversion:conversion error:error]
-	|| ![self writeThemesWithWriter:writer conversion:conversion error:error])
+	|| ![self writeThemesWithWriter:writer conversion:conversion error:error]
+	|| ![self writeIconThemesToFolder:[path stringByAppendingPathComponent:@"Icon Themes"] conversion:conversion error:error])
 		return nil;
 
 	NSMutableDictionary* origin = [NSMutableDictionary dictionaryWithDictionary:@{ kVSCodeExtensionIdentifierKey: _identifier, kVSCodeExtensionVersionKey: AsString(_manifest[@"version"]) ?: @"" }];
 	origin[kVSCodeExtensionFolderKey] = _permanentFolder;
+	origin[@"languages"] = self.languageScopes;
 
 	NSMutableDictionary* info = [NSMutableDictionary dictionaryWithDictionary:@{
 		@"name":     _name,
@@ -1131,6 +1134,52 @@ static NSDictionary* WithDefaultState (NSDictionary* plist, BOOL offByDefault)
 		if(![writer writeItem:plist folder:@"Themes" extension:@"tmTheme" error:error])
 			return NO;
 		conversion.themeCount += 1;
+	}
+	return YES;
+}
+
+// ===============
+// = Icon Themes =
+// ===============
+
+// The scopes of the extension’s own grammars, also used to find icons for its file types
+- (NSDictionary<NSString*, NSString*>*)languageScopes
+{
+	NSMutableDictionary* res = [NSMutableDictionary dictionary];
+	for(NSString* languageId in self.languages)
+		res[languageId] = [self scopeForLanguage:languageId];
+	return res;
+}
+
+- (BOOL)writeIconThemesToFolder:(NSString*)folder conversion:(VSCodeConversion*)conversion error:(NSError**)error
+{
+	NSMutableSet<NSString*>* didWrite = [NSMutableSet set];
+	for(NSDictionary* contribution in Dictionaries(_contributes[@"iconThemes"]))
+	{
+		NSString* path = AsString(contribution[@"path"]) ?: @"";
+		NSString* name = [self localize:contribution[@"label"]] ?: [self localize:contribution[@"id"]] ?: path.lastPathComponent.stringByDeletingPathExtension;
+		NSString* uuid = [self uuidForItem:[@"iconTheme/" stringByAppendingString:AsString(contribution[@"id"]) ?: path]];
+		if([didWrite containsObject:uuid])
+			continue;
+
+		VSCodeIconTheme* theme = [[VSCodeIconTheme alloc] initWithDocument:[self parseFile:path] path:path dataForFile:^NSData*(NSString* file){ return [self dataForFile:file]; }];
+		if(theme.isEmpty)
+		{
+			[conversion.mutableProblems addObject:[NSString stringWithFormat:@"The icon theme %@ has no icons that could be read.", name.length ? name : @"without a name"]];
+			continue;
+		}
+
+		NSMutableDictionary* scopes = [NSMutableDictionary dictionary];
+		for(NSString* languageId in theme.languageIds)
+			scopes[languageId] = [[self scopeForLanguage:languageId] ?: ScopeForKnownLanguage(languageId) componentsSeparatedByString:@", "];
+
+		if(![theme writeToFolder:[folder stringByAppendingPathComponent:[uuid stringByAppendingPathExtension:@"tmIconTheme"]] name:name identifier:uuid languageScopes:scopes error:error])
+			return NO;
+		[didWrite addObject:uuid];
+		conversion.iconThemeCount += 1;
+
+		if(NSUInteger count = theme.unusableCount)
+			[conversion.mutableProblems addObject:[NSString stringWithFormat:@"The icon theme %@ has %lu icon%s that TextMate can’t use.", name, count, count == 1 ? "" : "s"]];
 	}
 	return YES;
 }

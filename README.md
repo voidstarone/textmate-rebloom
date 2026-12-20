@@ -12,7 +12,7 @@ Added features:
 - Reworked projects panel ([docs](docs/project-popup.md)).
 - Language servers set up per language in Settings → Language Servers ([docs](docs/language-servers.md)).
 - One page with every language, the bundles supporting it, and which of their parsers, snippets, commands and settings are used ([docs](docs/languages.md)).
-- Grammars, snippets, themes and language configurations of VS Code extensions installed as bundles ([docs](docs/vscode-extensions.md)).
+- Grammars, snippets, color themes, file icon themes and language configurations of VS Code extensions installed as bundles ([docs](docs/vscode-extensions.md)).
 - Surfaced scoped bundles in the top menu for faster access.
 - Split editor with two panes: with a language server ([docs](docs/language-servers.md)), ⌘-click goes to a definition in the same pane and ⌥-click or ⌥⌘-click shows it in the other one. On the definition itself, both show its references. Implementations are included; if there are several places, a menu lists them, and pressing a number picks one. Right-click a name for these and its references, callers, quick help, rename and code actions. View → Show Split Editor opens and closes the second pane. Each pane has its own tab bar; drag the line between the panes to resize them. A new second pane gets half of the space, or less if the first one would have under 80 columns.
 

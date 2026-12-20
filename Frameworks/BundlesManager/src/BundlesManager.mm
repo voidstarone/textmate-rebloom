@@ -170,6 +170,7 @@ static NSString* SafeBasename (NSString* name)
 			[self reloadPath:VSCodeBundlesDirectory()];
 			for(NSString* path in installedPaths)
 				[self reloadPath:path recursive:YES];
+			self.needsCreateBundlesIndex = YES; // files that are not bundle items, e.g. of icon themes, can be all that changed
 			self.bundles = [self bundlesByLoadingIndex];
 		}
 		callback([self.bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"path IN %@", installedPaths]]);

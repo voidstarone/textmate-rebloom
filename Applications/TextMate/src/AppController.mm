@@ -9,6 +9,7 @@
 #import "TerminalPanelMenu.h"
 #import <BundleEditor/BundleEditor.h>
 #import <BundlesManager/BundlesManager.h>
+#import <IconTheme/IconThemeManager.h>
 #import <DocumentWindow/DocumentWindowController.h>
 #import <Find/Find.h>
 #import <CommitWindow/CommitWindow.h>
@@ -611,6 +612,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 	[BundlesManager.sharedInstance loadBundlesIndex];
 	// Before documents are opened, as it decides about their language server.
 	[LSPLanguageRegistry.sharedInstance bind:@"installedExtensions" toObject:BundlesManager.sharedInstance withKeyPath:@"installedVSCodeExtensions" options:nil];
+	[IconThemeManager.sharedInstance startUsingSelectedTheme];
 
 	if(BOOL restoreSession = ![NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableSessionRestoreKey])
 	{
