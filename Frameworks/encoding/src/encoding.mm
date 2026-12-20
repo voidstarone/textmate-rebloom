@@ -1,143 +1,8 @@
 #include "encoding.h"
+#include "classifier.h"
 
 namespace encoding
 {
-	struct classifier_t
-	{
-		void load (std::string const& path);
-		void save (std::string const& path) const;
-
-		void learn (char const* first, char const* last, std::string const& charset)
-		{
-			auto& r = _charsets[charset];
-			each_word(first, last, [&](std::string const& word){
-				r.words[word] += 1;
-				r.total_words += 1;
-				_combined.words[word] += 1;
-				_combined.total_words += 1;
-
-				for(char ch : word)
-				{
-					if(ch > 0x7F)
-					{
-						r.bytes[ch] += 1;
-						r.total_bytes += 1;
-						_combined.bytes[ch] += 1;
-						_combined.total_bytes += 1;
-					}
-				}
-			});
-		}
-
-		double probability (char const* first, char const* last, std::string const& charset) const
-		{
-			auto record = _charsets.find(charset);
-			if(record == _charsets.end())
-				return 0;
-
-			std::set<std::string> seen;
-			double a = 1, b = 1;
-
-			each_word(first, last, [&](std::string const& word){
-				auto global = _combined.words.find(word);
-				if(global != _combined.words.end() && seen.insert(word).second)
-				{
-					auto local = record->second.words.find(word);
-					if(local != record->second.words.end())
-					{
-						double pWT = local->second / (double)record->second.total_words;
-						double pWF = (global->second - local->second) / (double)_combined.total_words;
-						double p = pWT / (pWT + pWF);
-
-						a *= p;
-						b *= 1-p;
-					}
-					else
-					{
-						a = 0;
-					}
-				}
-				else
-				{
-					for(char ch : word)
-					{
-						if(ch > 0x7F)
-						{
-							auto global = _combined.bytes.find(ch);
-							if(global != _combined.bytes.end())
-							{
-								auto local = record->second.bytes.find(ch);
-								if(local != record->second.bytes.end())
-								{
-									double pWT = local->second / (double)record->second.total_bytes;
-									double pWF = (global->second - local->second) / (double)_combined.total_bytes;
-									double p = pWT / (pWT + pWF);
-
-									a *= p;
-									b *= 1-p;
-								}
-								else
-								{
-									a = 0;
-								}
-							}
-						}
-					}
-				}
-			});
-
-			return (a + b) == 0 ? 0 : a / (a + b);
-		}
-
-		std::vector<std::string> charsets () const;
-
-		bool operator== (classifier_t const& rhs) const
-		{
-			return _charsets == rhs._charsets && _combined == rhs._combined;
-		}
-
-		bool operator!= (classifier_t const& rhs) const
-		{
-			return !(*this == rhs);
-		}
-
-	private:
-		void real_load (std::string const& path);
-
-		template <typename _F>
-		static void each_word (char const* first, char const* last, _F op)
-		{
-			for(auto eow = first; eow != last; )
-			{
-				auto bow = std::find_if(eow, last, [](char ch){ return isalpha(ch) || ch > 0x7F; });
-				eow = std::find_if(bow, last, [](char ch){ return !isalnum(ch) && ch < 0x80; });
-				if(std::find_if(bow, eow, [](char ch){ return ch > 0x7F; }) != eow)
-					op(std::string(bow, eow));
-			}
-		}
-
-		struct record_t
-		{
-			bool operator== (record_t const& rhs) const
-			{
-				return words == rhs.words && bytes == rhs.bytes && total_words == rhs.total_words && total_bytes == rhs.total_bytes;
-			}
-
-			bool operator!= (record_t const& rhs) const
-			{
-				return !(*this == rhs);
-			}
-
-			std::map<std::string, size_t> words;
-			std::map<char, size_t> bytes;
-			size_t total_words = 0;
-			size_t total_bytes = 0;
-		};
-
-		std::map<std::string, record_t> _charsets;
-		record_t _combined;
-	};
-
 	std::vector<std::string> classifier_t::charsets () const
 	{
 		std::vector<std::string> res;
@@ -146,54 +11,74 @@ namespace encoding
 		return res;
 	}
 
-	void classifier_t::load (std::string const& path)
+	// =================
+	// = Serialization =
+	// =================
+
+	// A flat list of length-prefixed words. These can number in the hundreds of
+	// thousands, and as keys in an NSDictionary they collide so badly that both
+	// saving and loading would take minutes.
+	//
+	//   file:    magic, count, charset…
+	//   charset: name, count, (word, frequency)…, count, (byte, frequency)…
+	//
+	// Strings are a size followed by that many bytes. All integers are 64 bit little-endian.
+
+	static char const kMagic[8] = { 'T', 'M', 'F', 'R', 'E', 'Q', '\0', '\2' };
+
+	struct writer_t
 	{
-		try {
-			real_load(path);
+		void number (uint64_t value)
+		{
+			value = CFSwapInt64HostToLittle(value);
+			data.append((char const*)&value, sizeof(value));
 		}
-		catch(std::exception const& e) {
-			os_log_error(OS_LOG_DEFAULT, "Exception thrown while loading ‘%{public}s’: %{public}s", path.c_str(), e.what());
-		}
-	}
 
-	void classifier_t::real_load (std::string const& path)
+		void string (std::string const& str)
+		{
+			number(str.size());
+			data.append(str);
+		}
+
+		std::string data;
+	};
+
+	struct reader_t
 	{
-		NSData* data = [NSData dataWithContentsOfFile:@(path.c_str())];
-		if(!data)
-			return;
+		reader_t (char const* first, char const* last) : _first(first), _last(last) { }
 
-		NSError* error = nil;
-		NSSet* classes = [NSSet setWithObjects:NSDictionary.class, NSString.class, NSData.class, NSNumber.class, nil];
-		NSDictionary* root = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:&error];
-		if(!root)
+		std::string bytes (uint64_t size)
 		{
-			os_log_error(OS_LOG_DEFAULT, "Failed to load ‘%{public}s’: %{public}@", path.c_str(), error);
-			return;
+			if(size > size_t(_last - _first))
+				throw std::runtime_error("unexpected end of file");
+			std::string res(_first, _first + size);
+			_first += size;
+			return res;
 		}
-		if([root[@"version"] unsignedIntegerValue] != 1)
-			return;
 
-		NSDictionary* charsets = root[@"charsets"];
-		for(NSString* charset in charsets)
+		uint64_t number ()
 		{
-			NSDictionary* rec = charsets[charset];
-			record_t r;
-			NSDictionary* words = rec[@"words"];
-			for(id word in words) // NSData, or NSString as saved by earlier versions
-			{
-				if([word isKindOfClass:NSData.class])
-					r.words.emplace(std::string((char const*)[word bytes], [word length]), [words[word] unsignedLongLongValue]);
-				else if([word isKindOfClass:NSString.class])
-					r.words.emplace([word UTF8String], [words[word] unsignedLongLongValue]);
-			}
-			NSDictionary* bytes = rec[@"bytes"];
-			for(NSNumber* byte in bytes)
-				r.bytes.emplace(byte.unsignedCharValue, [bytes[byte] unsignedLongLongValue]);
-			_charsets.emplace(charset.UTF8String, r);
+			uint64_t value;
+			memcpy(&value, bytes(sizeof(value)).data(), sizeof(value));
+			return CFSwapInt64LittleToHost(value);
 		}
+
+		std::string string () { return bytes(number()); }
+		bool at_end () const  { return _first == _last; }
+
+	private:
+		char const* _first;
+		char const* _last;
+	};
+
+	void classifier_t::set_charsets (std::map<std::string, record_t>&& charsets)
+	{
+		_charsets = std::move(charsets);
+		_combined = record_t();
 
 		for(auto& pair : _charsets)
 		{
+			pair.second.total_words = pair.second.total_bytes = 0;
 			for(auto const& word : pair.second.words)
 			{
 				_combined.words[word.first] += word.second;
@@ -209,37 +94,122 @@ namespace encoding
 		}
 	}
 
-	void classifier_t::save (std::string const& path) const
+	void classifier_t::load (std::string const& path)
 	{
-		NSMutableDictionary* charsets = [NSMutableDictionary dictionary];
-		for(auto const& pair : _charsets)
-		{
-			NSString* charsetKey = @(pair.first.c_str());
-			if(!charsetKey)
-				continue;
-
-			NSMutableDictionary* words = [NSMutableDictionary dictionary];
-			// As bytes: words are learned in the file's own charset (Latin-1, Shift-JIS, …),
-			// which as UTF-8 strings were nil and silently dropped.
-			for(auto const& word : pair.second.words)
-				words[[NSData dataWithBytes:word.first.data() length:word.first.size()]] = @(word.second);
-
-			NSMutableDictionary* bytes = [NSMutableDictionary dictionary];
-			for(auto const& byte : pair.second.bytes)
-				bytes[@(byte.first)] = @(byte.second);
-
-			charsets[charsetKey] = @{ @"words": words, @"bytes": bytes };
-		}
-
-		NSDictionary* root = @{ @"version": @1, @"charsets": charsets };
-		NSError* error = nil;
-		NSData* data = [NSKeyedArchiver archivedDataWithRootObject:root requiringSecureCoding:YES error:&error];
+		NSData* data = [NSData dataWithContentsOfFile:@(path.c_str())];
 		if(!data)
+			return;
+
+		try {
+			reader_t reader((char const*)data.bytes, (char const*)data.bytes + data.length);
+			if(reader.bytes(sizeof(kMagic)) != std::string(kMagic, sizeof(kMagic)))
+				throw std::runtime_error("unknown format");
+
+			std::map<std::string, record_t> charsets;
+			for(uint64_t i = reader.number(); i; --i)
+			{
+				record_t& r = charsets[reader.string()];
+				for(uint64_t j = reader.number(); j; --j)
+				{
+					std::string const word = reader.string();
+					r.words.emplace_hint(r.words.end(), word, reader.number());
+				}
+				for(uint64_t j = reader.number(); j; --j)
+				{
+					char const byte = reader.bytes(1)[0];
+					r.bytes.emplace_hint(r.bytes.end(), byte, reader.number());
+				}
+			}
+
+			if(!reader.at_end())
+				throw std::runtime_error("trailing data");
+
+			set_charsets(std::move(charsets));
+		}
+		catch(std::exception const& e) {
+			os_log_error(OS_LOG_DEFAULT, "Failed to load ‘%{public}s’: %{public}s", path.c_str(), e.what());
+		}
+	}
+
+	void classifier_t::load_legacy (std::string const& path)
+	{
+		// Reading this format has the same problem as writing it, so give up on a large file.
+		static NSUInteger const kMaxLegacySize = 1024*1024;
+
+		NSString* file = @(path.c_str());
+		NSDictionary* attributes = [NSFileManager.defaultManager attributesOfItemAtPath:file error:nil];
+		if(!attributes)
+			return;
+		if(attributes.fileSize > kMaxLegacySize)
 		{
-			os_log_error(OS_LOG_DEFAULT, "Failed to save '%{public}s': %{public}@", path.c_str(), error);
+			os_log_info(OS_LOG_DEFAULT, "Skip ‘%{public}s’: too large (%llu bytes)", path.c_str(), attributes.fileSize);
 			return;
 		}
-		[data writeToFile:@(path.c_str()) atomically:YES];
+
+		NSData* data = [NSData dataWithContentsOfFile:file];
+		if(!data)
+			return;
+
+		NSError* error = nil;
+		NSSet* classes = [NSSet setWithObjects:NSDictionary.class, NSString.class, NSData.class, NSNumber.class, nil];
+		NSDictionary* root = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:&error];
+		if(!root)
+		{
+			os_log_error(OS_LOG_DEFAULT, "Failed to load ‘%{public}s’: %{public}@", path.c_str(), error);
+			return;
+		}
+		if([root[@"version"] unsignedIntegerValue] != 1)
+			return;
+
+		std::map<std::string, record_t> res;
+		NSDictionary* charsets = root[@"charsets"];
+		for(NSString* charset in charsets)
+		{
+			NSDictionary* rec = charsets[charset];
+			record_t& r = res[charset.UTF8String];
+			NSDictionary* words = rec[@"words"];
+			for(id word in words) // NSData, or NSString as saved by even earlier versions
+			{
+				if([word isKindOfClass:NSData.class])
+					r.words.emplace(std::string((char const*)[word bytes], [word length]), [words[word] unsignedLongLongValue]);
+				else if([word isKindOfClass:NSString.class])
+					r.words.emplace([word UTF8String], [words[word] unsignedLongLongValue]);
+			}
+			NSDictionary* bytes = rec[@"bytes"];
+			for(NSNumber* byte in bytes)
+				r.bytes.emplace(byte.unsignedCharValue, [bytes[byte] unsignedLongLongValue]);
+		}
+		set_charsets(std::move(res));
+	}
+
+	void classifier_t::save (std::string const& path) const
+	{
+		writer_t writer;
+		writer.data.append(kMagic, sizeof(kMagic));
+		writer.number(_charsets.size());
+		for(auto const& pair : _charsets)
+		{
+			writer.string(pair.first);
+
+			writer.number(pair.second.words.size());
+			for(auto const& word : pair.second.words)
+			{
+				writer.string(word.first);
+				writer.number(word.second);
+			}
+
+			writer.number(pair.second.bytes.size());
+			for(auto const& byte : pair.second.bytes)
+			{
+				writer.data.append(1, byte.first);
+				writer.number(byte.second);
+			}
+		}
+
+		NSError* error = nil;
+		NSData* data = [NSData dataWithBytesNoCopy:writer.data.data() length:writer.data.size() freeWhenDone:NO];
+		if(![data writeToFile:@(path.c_str()) options:NSDataWritingAtomic error:&error])
+			os_log_error(OS_LOG_DEFAULT, "Failed to save ‘%{public}s’: %{public}@", path.c_str(), error);
 	}
 
 } /* encoding */
@@ -266,8 +236,12 @@ namespace encoding
 {
 	if(self = [super init])
 	{
-		_path = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"com.macromates.TextMate/EncodingFrequencies.plist"];
-		_database.load(_path.fileSystemRepresentation);
+		// Not the name used for the previous format, since other builds of TextMate share this folder.
+		NSString* folder = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject stringByAppendingPathComponent:@"com.macromates.TextMate"];
+		_path = [folder stringByAppendingPathComponent:@"EncodingFrequencies.data"];
+		if([NSFileManager.defaultManager fileExistsAtPath:_path])
+				_database.load(_path.fileSystemRepresentation);
+		else	_database.load_legacy([folder stringByAppendingPathComponent:@"EncodingFrequencies.plist"].fileSystemRepresentation);
 
 		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationWillTerminate:) name:NSApplicationWillTerminateNotification object:NSApp];
 	}
