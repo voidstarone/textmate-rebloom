@@ -193,12 +193,20 @@ void test_find_backward_regexp ()
 	OAK_ASSERT_EQ("xx xx xx xx‸",        search("\\b", "‸xx xx xx xx", options, &didWrap)); OAK_ASSERT(didWrap);
 }
 
+void test_find_previous_regexp ()
+{
+	auto options = find::regular_expression | find::backwards;
+	OAK_ASSERT_EQ("x‸x‸ xx",  search("x+", "xx ‸xx", options));
+	OAK_ASSERT_EQ("‸xx‸ xx",  search("xx", "xx x‸x", options));
+	OAK_ASSERT_EQ("xx xx",    search("xx", "‸xx xx", options));
+}
+
 void test_tricky_regexp ()
 {
 	OAK_ASSERT_EQ(matches("abcdef", "\\h+", find::regular_expression,                 ng::ranges_t(0)),   "1-1:7");
 	OAK_ASSERT_EQ(matches("abcdef", "\\h+", find::regular_expression,                 ng::ranges_t(3)), "1:4-1:7");
 
-	// The following test fails, see: https://github.com/k-takata/Onigmo/issues/22
+	// The following test fails, see: https://github.com/k-takata/Onigmo/issues/22 (Oniguruma does the same)
 	// OAK_ASSERT_EQ(matches("abcdef", "\\h+", find::regular_expression|find::backwards, ng::ranges_t(3)),   "1-1:4");
 
 	OAK_ASSERT_EQ(matches("Foo\nBar", "^.", find::regular_expression, ng::ranges_t(0)), "1-1:2");

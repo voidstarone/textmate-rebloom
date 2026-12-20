@@ -2,6 +2,22 @@
 #include <oak/oak.h>
 #include <text/format.h>
 
+int compile_pattern (OnigRegex* regexp, std::string const& pattern, OnigOptionType options, OnigErrorInfo* einfo)
+{
+	// onig_new() would do this on first use, but without a lock. Grammars are built on several threads.
+	static int const initialized = []{
+		OnigEncoding encoding = ONIG_ENCODING_UTF8;
+		return onig_initialize(&encoding, 1);
+	}();
+
+	if(initialized != ONIG_NORMAL)
+		return initialized;
+
+	if((options & ONIG_OPTION_DONT_CAPTURE_GROUP) == 0)
+		options |= ONIG_OPTION_CAPTURE_GROUP;
+	return onig_new(regexp, (OnigUChar const*)pattern.data(), (OnigUChar const*)pattern.data() + pattern.size(), options, ONIG_ENCODING_UTF8, ONIG_SYNTAX_ONIGURUMA, einfo);
+}
+
 struct udata_t
 {
 	OnigUChar const* buffer;

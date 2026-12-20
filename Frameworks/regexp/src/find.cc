@@ -1,6 +1,6 @@
 #include "find.h"
 #include "private.h"
-#include <Onigmo/oniguruma.h>
+#include <Oniguruma/oniguruma.h>
 #include <text/utf8.h>
 #include <cf/cf.h>
 
@@ -320,7 +320,7 @@ namespace find
 			last_end = 0;
 
 			OnigErrorInfo einfo;
-			int r = onig_new(&compiled_pattern, (OnigUChar const*)str.data(), (OnigUChar const*)str.data() + str.size(), (options & ignore_case ? ONIG_OPTION_IGNORECASE : 0) | ONIG_OPTION_CAPTURE_GROUP, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
+			int r = compile_pattern(&compiled_pattern, str, options & ignore_case ? ONIG_OPTION_IGNORECASE : ONIG_OPTION_NONE, &einfo);
 			if(r != ONIG_NORMAL)
 			{
 				OnigUChar s[ONIG_MAX_ERROR_MESSAGE_LEN];
@@ -393,7 +393,7 @@ namespace find
 
 				int r;
 				OnigRegion* region = onig_region_new();
-				if(ONIG_MISMATCH != (r = onig_search(compiled_pattern, first, last, range_start, range_stop, region, flags)))
+				if(0 <= (r = onig_search(compiled_pattern, first, last, range_start, range_stop, region, flags)))
 				{
 					// fprintf(stderr, "match: %d-%d\n", region->beg[0], region->end[0]);
 					res = std::pair<ssize_t, ssize_t>(region->beg[0], region->end[0]);

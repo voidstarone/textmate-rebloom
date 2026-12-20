@@ -59,7 +59,7 @@ static void CreateExtension (test::jail_t& jail)
 	jail.set_content("ext/foo.json", 
 		R"JSON({)JSON"
 		R"JSON("scopeName": "ignored", "name": "ignored", "fileTypes": [ "txt" ], "extra": null,)JSON"
-		R"JSON("patterns": [ { "match": "#.*", "name": "comment.line.foo" }, { "match": "'[^']*'", "name": "string.foo" }, { "match": "(?<bad", "name": "invalid" }, { "match": "x[0-9]{2,0}", "name": "constant.foo" } ])JSON"
+		R"JSON("patterns": [ { "match": "#.*", "name": "comment.line.foo" }, { "match": "'[^']*'", "name": "string.foo" }, { "match": "(?<bad", "name": "invalid" }, { "match": "x[0-9]{2,0}", "name": "constant.foo" }, { "match": "(?<=\\blet\\s+)[a-z]+", "name": "variable.foo" } ])JSON"
 		R"JSON(})JSON");
 	jail.set_content("ext/inject.json", R"JSON({ "injectionSelector": "L:source - (comment, string)", "patterns": [ { "match": "TODO", "name": "keyword.todo" } ] })JSON");
 	jail.set_content("ext/lang.json", 
@@ -150,6 +150,8 @@ void test_vscode_grammar ()
 		OAK_ASSERT_EQ(ScopeAt("source.foo", "TODO 'TODO' # TODO\n", 7), "source.foo string.foo");
 		OAK_ASSERT_EQ(ScopeAt("source.foo", "x123\n", 2), "source.foo constant.foo");
 		OAK_ASSERT_EQ(ScopeAt("source.foo", "x123\n", 3), "source.foo");
+		OAK_ASSERT_EQ(ScopeAt("source.foo", "let  abc\n", 5), "source.foo variable.foo"); // look-behind of variable length
+		OAK_ASSERT_EQ(ScopeAt("source.foo", "set  abc\n", 5), "source.foo");
 	});
 }
 
