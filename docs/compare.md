@@ -89,7 +89,7 @@ Each side is shown as TextMate's editor would show that file: the file type it d
 
 ### Going to definitions
 
-When TextMate's editor would use a language server for a file (the `lspCommand` setting, with `lspEnabled` and `lspRootPath`, from `.tm_properties`), its file tab uses one too. Each side asks the server for its own folder: the workspace root is found from the file as in the editor, so two worktrees get a server each, started when a file from that folder is first shown and stopped when Compare quits. The servers see the files on disk.
+When TextMate's editor would use a language server for a file (see [Language servers](language-servers.md)), its file tab uses one too. Each side asks the server for its own folder: the workspace root is found from the file as in the editor, so two worktrees get a server each, started when a file from that folder is first shown and stopped when Compare quits. The servers see the files on disk.
 
 - **⌘-click** a name, or put the caret on it and choose **Go → Go to Definition** (⌥⌘D), to go to its definition on the same side. A definition in the same file is scrolled to and selected. One in another file of that side's folder opens (or selects) that file's tab, on the same side, at the definition; this works for identical files and files hidden by the View mode too. A definition anywhere else, such as a library header or an ignored file, opens in TextMate at that line and column. Nothing found beeps.
 - **Go → Show Hover Info** shows the server's information about the name at the caret (its signature in the file's font, and its documentation) in a popover.

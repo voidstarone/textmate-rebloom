@@ -25,6 +25,7 @@
 #import <OakAppKit/NSMenuItem Additions.h>
 #import <BundleMenu/BundleMenu.h>
 #import <Preferences/Keys.h>
+#import <Preferences/LanguageServersPreferences.h>
 
 static NSString* const kBookmarksColumnIdentifier = @"bookmarks";
 static NSString* const kFoldingsColumnIdentifier  = @"foldings";
@@ -1188,6 +1189,16 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		prev.target = self;
 		[menu addItem:prev];
 	}
+
+	[menu addItem:[NSMenuItem separatorItem]];
+	NSMenuItem* settings = [[NSMenuItem alloc] initWithTitle:@"Language Server Settings…" action:@selector(lspShowSettings:) keyEquivalent:@""];
+	settings.target = self;
+	[menu addItem:settings];
+}
+
+- (void)lspShowSettings:(id)sender
+{
+	[Preferences.sharedInstance showWindowWithPaneIdentifier:kLanguageServersPreferencesIdentifier];
 }
 
 - (void)lspRestartServer:(id)sender

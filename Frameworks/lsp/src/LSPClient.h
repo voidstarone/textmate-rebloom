@@ -38,6 +38,7 @@ extern NSString* const LSPShowMessageRequestNotification;
 @property (nonatomic, readonly) BOOL codeActionResolveProvider;
 @property (nonatomic, readonly) NSArray<NSString*>* executeCommands;
 - (instancetype)initWithCommand:(NSString*)command arguments:(NSArray<NSString*>*)arguments workingDirectory:(NSString*)workingDirectory initOptions:(NSString*)initOptionsJSON;
+- (instancetype)initWithCommand:(NSString*)command arguments:(NSArray<NSString*>*)arguments workingDirectory:(NSString*)workingDirectory initOptions:(NSString*)initOptionsJSON environment:(NSDictionary<NSString*, NSString*>*)environment;
 - (void)openDocument:(OakDocument*)document languageId:(NSString*)languageId;
 - (void)documentDidChange:(OakDocument*)document version:(int)version;
 - (void)documentDidSave:(OakDocument*)document;

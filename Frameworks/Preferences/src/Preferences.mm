@@ -6,6 +6,7 @@
 #import "TerminalPreferences.h"
 #import "TerminalPanelPreferences.h"
 #import "FormattersPreferences.h"
+#import "LanguageServersPreferences.h"
 #import "AdvancedPreferences.h"
 #import "Keys.h"
 #import <OakAppKit/OakTransitionViewController.h>
@@ -102,6 +103,7 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 			[[BundlesPreferences alloc] init],
 			[[VariablesPreferences alloc] init],
 			[[FormattersPreferences alloc] init],
+			[[LanguageServersPreferences alloc] init],
 			[[TerminalPanelPreferences alloc] init],
 			[[TerminalPreferences alloc] init],
 			[[AdvancedPreferences alloc] init]

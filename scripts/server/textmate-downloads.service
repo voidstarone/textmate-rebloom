@@ -1,0 +1,10 @@
+[Unit]
+Description=TextMate Rebloom downloads
+
+[Service]
+ExecStart=/usr/bin/env python3 %h/textmate-rebloom/download_server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

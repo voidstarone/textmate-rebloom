@@ -62,10 +62,10 @@ static NSURL* find_app ()
 {
 	disable_sudo_helper_t helper;
 
-	if(NSURL* url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.macromates.TextMate"])
+	if(NSURL* url = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@TEXTMATE_BUNDLE_IDENTIFIER])
 		return url;
 
-	fprintf(stderr, "Can’t find TextMate.app\n");
+	fprintf(stderr, "Can’t find " TEXTMATE_APP_NAME "\n");
 	exit(EX_UNAVAILABLE);
 }
 
@@ -89,7 +89,7 @@ static void launch_app (bool disableUntitled)
 
 	if(launchError)
 	{
-		fprintf(stderr, "Can’t launch TextMate.app: %s\n", launchError.localizedDescription.UTF8String);
+		fprintf(stderr, "Can’t launch " TEXTMATE_APP_NAME ": %s\n", launchError.localizedDescription.UTF8String);
 		exit(EX_UNAVAILABLE);
 	}
 }

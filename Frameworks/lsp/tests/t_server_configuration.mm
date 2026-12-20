@@ -1,0 +1,200 @@
+#import "../src/LSPServerConfiguration.h"
+#import "../src/LSPManager.h"
+#import <Preferences/LSPLanguageRegistry.h>
+#import <Preferences/Keys.h>
+#import <Preferences/AsdfTools.h>
+#import <document/OakDocument.h>
+
+// Runs on the main queue in an empty project, with no language set up.
+static void WithProject (void(^block)(NSString* folder, LSPLanguageRegistry* registry))
+{
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		char pattern[] = "/tmp/textmate-lsp-config-XXXXXX";
+		OAK_ASSERT(mkdtemp(pattern) != nullptr);
+		NSString* folder = [@(pattern) stringByResolvingSymlinksInPath];
+		[NSFileManager.defaultManager createDirectoryAtPath:[folder stringByAppendingPathComponent:@".git"] withIntermediateDirectories:YES attributes:nil error:nil];
+
+		NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+		id previous = [defaults objectForKey:kUserDefaultsLSPLanguagesKey];
+		[defaults removeObjectForKey:kUserDefaultsLSPLanguagesKey];
+		block(folder, LSPLanguageRegistry.sharedInstance);
+		if(previous)
+				[defaults setObject:previous forKey:kUserDefaultsLSPLanguagesKey];
+		else	[defaults removeObjectForKey:kUserDefaultsLSPLanguagesKey];
+		[NSFileManager.defaultManager removeItemAtPath:folder error:nil];
+	});
+}
+
+static NSString* Write (NSString* folder, NSString* name, NSString* content)
+{
+	NSString* path = [folder stringByAppendingPathComponent:name];
+	[NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+	OAK_ASSERT([content writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+	return path;
+}
+
+static LSPServerConfiguration* Configuration (NSString* path, NSString* fileType)
+{
+	return [LSPServerConfiguration configurationForPath:path fileType:fileType directory:nil];
+}
+
+void test_project_overrides_the_languages_setting ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		NSString* plain   = Write(folder, @"a.py", @"");
+		NSString* project = Write(folder, @"sub/b.py", @"");
+		Write(folder, @"sub/.tm_properties", @"lspCommand = \"project-server --flag\"\n");
+		NSString* disabled = Write(folder, @"off/c.py", @"");
+		Write(folder, @"off/.tm_properties", @"lspEnabled = false\n");
+
+		NSString* enabled = Write(folder, @"on/d.py", @"");
+		Write(folder, @"on/.tm_properties", @"lspEnabled = true\n");
+
+		// Off, the default.
+		OAK_ASSERT(Configuration(plain, @"source.python") == nil);
+		OAK_ASSERT([Configuration(project, @"source.python").executable isEqualToString:@"project-server"]);
+
+		[registry setCommand:@"my-server --stdio" forLanguage:@"python"];
+		[registry setInitOptions:@"{\"a\":1}" forLanguage:@"python"];
+		[registry setEnabled:YES forLanguage:@"python"];
+		LSPServerConfiguration* configuration = Configuration(plain, @"source.python.django");
+		OAK_ASSERT([configuration.executable isEqualToString:@"my-server"]);
+		OAK_ASSERT([configuration.arguments isEqual:@[ @"--stdio" ]]);
+		OAK_ASSERT([configuration.initializationOptions isEqualToString:@"{\"a\":1}"]);
+		OAK_ASSERT([configuration.rootPath isEqualToString:folder]);
+		OAK_ASSERT(Configuration(plain, @"source.ruby") == nil); // only that language
+		OAK_ASSERT(Configuration(disabled, @"source.python") == nil);
+
+		// The project's server does not get the options of the language's.
+		configuration = Configuration(project, @"source.python");
+		OAK_ASSERT([configuration.executable isEqualToString:@"project-server"]);
+		OAK_ASSERT(configuration.initializationOptions == nil);
+
+		// Off again: only projects turning a server on have one.
+		[registry setEnabled:NO forLanguage:@"python"];
+		OAK_ASSERT(Configuration(plain, @"source.python") == nil);
+		OAK_ASSERT([Configuration(project, @"source.python").executable isEqualToString:@"project-server"]);
+		configuration = Configuration(enabled, @"source.python");
+		OAK_ASSERT([configuration.executable isEqualToString:@"my-server"]);
+		OAK_ASSERT([configuration.initializationOptions isEqualToString:@"{\"a\":1}"]);
+	});
+}
+
+void test_language_is_found_by_scope_then_extension ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		[registry setEnabled:YES forLanguage:@"typescript"];
+		[registry setEnabled:YES forLanguage:@"html"];
+		OAK_ASSERT(Configuration(Write(folder, @"a.tsx", @""), @"source.tsx") != nil);
+		OAK_ASSERT(Configuration(Write(folder, @"a.html", @""), @"text.html.basic") != nil);
+		OAK_ASSERT(Configuration(Write(folder, @"a.js", @""), @"source.js") == nil);
+		OAK_ASSERT(Configuration(Write(folder, @"README", @""), @"text.plain") == nil);
+	});
+}
+
+// Two languages of one project have a server each, and changing a language's
+// settings starts and stops only its own.
+void test_settings_apply_to_open_documents ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		LSPManager* manager = LSPManager.sharedManager;
+		NSMutableArray<OakDocument*>* documents = [NSMutableArray array];
+		for(NSString* name in @[ @"a.py", @"b.rb" ])
+		{
+			OakDocument* document = [OakDocument documentWithPath:Write(folder, name, @"x\n")];
+			document.fileType = [name hasSuffix:@"py"] ? @"source.python" : @"source.ruby";
+			__block BOOL done = NO;
+			[document loadModalForWindow:nil completionHandler:^(OakDocumentIOResult result, NSString* errorMessage, oak::uuid_t const& filterUUID){ done = YES; }];
+			NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:10];
+			while(!done && limit.timeIntervalSinceNow > 0)
+				[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+			OAK_ASSERT(document.isLoaded);
+			[manager documentDidOpen:document];
+			[documents addObject:document];
+		}
+		OakDocument* python = documents[0];
+		OakDocument* ruby   = documents[1];
+		OAK_ASSERT(![manager hasClientForDocument:python]);
+
+		// Processes that never answer stand in for servers.
+		[registry setCommand:@"/bin/sleep 20" forLanguage:@"python"];
+		[registry setCommand:@"/bin/sleep 21" forLanguage:@"ruby"];
+		[registry setEnabled:YES forLanguage:@"python"];
+		OAK_ASSERT([[manager serverNameForDocument:python] isEqualToString:@"sleep"]);
+		OAK_ASSERT(![manager hasClientForDocument:ruby]);
+
+		[registry setEnabled:YES forLanguage:@"ruby"];
+		NSDictionary* clients = [manager valueForKey:@"documentClients"];
+		id pythonClient = clients[python.identifier], rubyClient = clients[ruby.identifier];
+		OAK_ASSERT(pythonClient && rubyClient && pythonClient != rubyClient);
+
+		[registry setCommand:@"/bin/sleep 22" forLanguage:@"python"];
+		OAK_ASSERT(clients[python.identifier] && clients[python.identifier] != pythonClient);
+		OAK_ASSERT(clients[ruby.identifier] == rubyClient);
+
+		[registry setEnabled:NO forLanguage:@"python"];
+		OAK_ASSERT(![manager hasClientForDocument:python]);
+		OAK_ASSERT(clients[ruby.identifier] == rubyClient);
+		OAK_ASSERT_EQ([[manager valueForKey:@"clients"] count], 1);
+
+		// A closed document gets no server.
+		for(OakDocument* document in documents)
+			[manager documentWillClose:document];
+		[registry setEnabled:YES forLanguage:@"python"];
+		OAK_ASSERT(![manager hasClientForDocument:python]);
+
+		[manager shutdownAll];
+		for(OakDocument* document in documents)
+			[document close];
+	});
+}
+
+// .tool-versions selects the server's version per project and folder.
+void test_asdf_versions_per_project ()
+{
+	WithProject(^(NSString* folder, LSPLanguageRegistry* registry){
+		NSString* shim = Write(folder, @"asdf/shims/gopls", @"#!/usr/bin/env bash\n# asdf-plugin: golang 1.21.0\n# asdf-plugin: golang 1.22.0\nexec asdf exec \"gopls\" \"$@\"\n");
+		[NSFileManager.defaultManager setAttributes:@{ NSFilePosixPermissions: @0755 } ofItemAtPath:shim error:nil];
+		Write(folder, @"home/.tool-versions", @"golang 1.22.0\n");
+		AsdfTools* asdf = [[AsdfTools alloc] initWithDataDirectory:[folder stringByAppendingPathComponent:@"asdf"] executable:@"/usr/bin/true" homeDirectory:[folder stringByAppendingPathComponent:@"home"]];
+
+		Write(folder, @"home/old/.tool-versions", @"# tools\nnodejs 20.0.0\ngolang 1.21.0 # pinned\n");
+		Write(folder, @"home/old/sub/.tool-versions", @"golang 1.22.0\n");
+		Write(folder, @"home/lacks/.tool-versions", @"golang 1.19.0\n"); // has no gopls
+		Write(folder, @"home/list/.tool-versions", @"golang 1.19.0 1.21.0\n");
+		Write(folder, @"home/set/.tool-versions", @"golang 1.21.0\n");
+		Write(folder, @"home/set/.tm_properties", @"lspCommand = \"/bin/sleep 1\"\n");
+
+		LSPServerConfiguration*(^at)(NSString*) = ^(NSString* name){
+			return [LSPServerConfiguration configurationForPath:Write(folder, [name stringByAppendingPathComponent:@"a.go"], @"") fileType:@"source.go" directory:nil asdf:asdf];
+		};
+		NSDictionary* const v21 = @{ @"ASDF_GOLANG_VERSION": @"1.21.0" };
+		NSDictionary* const v22 = @{ @"ASDF_GOLANG_VERSION": @"1.22.0" };
+
+		// The default command, a bare name.
+		[registry setEnabled:YES forLanguage:@"go"];
+		OAK_ASSERT([at(@"home/old").executable isEqualToString:shim]);
+		OAK_ASSERT([at(@"home/old").environment isEqual:v21]);
+		OAK_ASSERT([at(@"home/old/deep/er").environment isEqual:v21]);
+		OAK_ASSERT([at(@"home/old/sub").environment isEqual:v22]);
+		OAK_ASSERT([at(@"home/list").environment isEqual:v21]);
+		OAK_ASSERT([at(@"home/other").environment isEqual:v22]); // from the home folder
+		OAK_ASSERT([at(@"home/lacks").executable isEqualToString:@"gopls"]);
+		OAK_ASSERT(![at(@"home/old").key isEqualToString:at(@"home/old/sub").key]);
+		OAK_ASSERT([at(@"home/old").key isEqualToString:at(@"home/old/deep/er").key]);
+		OAK_ASSERT([at(@"home/set").executable isEqualToString:@"/bin/sleep"]);
+
+		// The shim itself, chosen in Settings.
+		[registry setCommand:shim forLanguage:@"go"];
+		OAK_ASSERT([at(@"home/other").environment isEqual:v22]);
+		OAK_ASSERT([at(@"home/old").environment isEqual:v21]);
+
+		// Another location: the default, except in projects selecting a version.
+		[registry setCommand:@"/opt/tools/gopls -v" forLanguage:@"go"];
+		OAK_ASSERT([at(@"home/other").executable isEqualToString:@"/opt/tools/gopls"]);
+		OAK_ASSERT_EQ(at(@"home/other").environment.count, 0);
+		OAK_ASSERT([at(@"home/lacks").executable isEqualToString:@"/opt/tools/gopls"]);
+		OAK_ASSERT([at(@"home/old").executable isEqualToString:shim]);
+		OAK_ASSERT([at(@"home/old").arguments isEqual:@[ @"-v" ]]);
+	});
+}

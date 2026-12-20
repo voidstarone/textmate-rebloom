@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # ── Configuration ────────────────────────────────────────────────────
-APP_NAME="TextMate"
+APP_NAME="TextMate Rebloom"
+FILE_NAME="TextMate-Rebloom"
 
 GIT_TAG=$(git describe --tags --exact-match 2>/dev/null || true)
 if [ -z "$GIT_TAG" ]; then
@@ -12,7 +13,7 @@ fi
 VERSION="${GIT_TAG#v}"
 
 BUILD_DIR="build-release"
-TGZ_PATH="$BUILD_DIR/$APP_NAME-$VERSION.tar.gz"
+TGZ_PATH="$BUILD_DIR/$FILE_NAME-$VERSION.tar.gz"
 
 if [ ! -f "$TGZ_PATH" ]; then
   echo "ERROR: $TGZ_PATH not found. Run make package to build, sign and notarize first."

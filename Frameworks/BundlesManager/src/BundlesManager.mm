@@ -1,6 +1,8 @@
 #import "BundlesManager.h"
 #import <bundles/load.h>
 #import "InstallBundleItems.h"
+#import "InstallVSCodeExtensions.h"
+#import <OakSystem/application.h>
 #import <OakAppKit/NSAlert Additions.h>
 #import <OakFoundation/OakFoundation.h>
 #import <OakFoundation/NSString Additions.h>
@@ -23,6 +25,12 @@ NSString* const kUserDefaultsBundleUpdateFrequencyKey      = @"bundleUpdateFrequ
 
 static NSTimeInterval const kDefaultPollInterval = 3*60*60;
 static char const* kBundleAttributeUpdated = "org.textmate.bundle.updated";
+
+// Takes priority over the managed bundles, without getting in the way of the user’s own
+static NSString* VSCodeBundlesDirectory ()
+{
+	return to_ns(oak::application_t::support("Pristine Copy/Bundles"));
+}
 
 static NSString* SafeBasename (NSString* name)
 {
@@ -151,6 +159,20 @@ static NSString* SafeBasename (NSString* name)
 - (void)installBundleItemsAtPaths:(NSArray*)somePaths
 {
 	InstallBundleItems(somePaths);
+}
+
+- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths completionHandler:(void(^)(NSUInteger installedCount))callback
+{
+	InstallVSCodeExtensions(somePaths, VSCodeBundlesDirectory(), ^(NSArray<NSString*>* installedPaths){
+		if(installedPaths.count)
+		{
+			[self reloadPath:VSCodeBundlesDirectory()];
+			for(NSString* path in installedPaths)
+				[self reloadPath:path recursive:YES];
+			self.bundles = [self bundlesByLoadingIndex];
+		}
+		callback(installedPaths.count);
+	});
 }
 
 - (BOOL)findBundleForInstall:(bundles::item_ptr*)res
@@ -300,6 +322,14 @@ static NSString* SafeBasename (NSString* name)
 
 	bundle.path        = nil;
 	bundle.lastUpdated = nil;
+
+	// Can’t be installed again from the list. Delayed as this is called while the list is being edited.
+	if(!bundle.downloadURL)
+	{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			self.bundles = [self.bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", bundle]];
+		});
+	}
 
 	// TODO Remove bundle’s dependencies
 
@@ -680,6 +710,29 @@ namespace
 			}
 		}
 
+		// ===========================================
+		// = Load Bundles Made of VS Code Extensions =
+		// ===========================================
+
+		NSString* vscodeBundlesDir = VSCodeBundlesDirectory();
+		for(auto const& entry : path::entries(to_s(vscodeBundlesDir), "*.tm[Bb]undle"))
+		{
+			NSString* bundlePath = [vscodeBundlesDir stringByAppendingPathComponent:to_ns(entry->d_name)];
+			NSDictionary* info   = [NSDictionary dictionaryWithContentsOfFile:[bundlePath stringByAppendingPathComponent:@"info.plist"]];
+			NSUUID* identifier   = info[kBundleInfoVSCodeExtensionKey] && info[@"uuid"] ? [[NSUUID alloc] initWithUUIDString:info[@"uuid"]] : nil;
+			if(!identifier)
+				continue;
+
+			Bundle* bundle = cache[identifier] ?: [[Bundle alloc] initWithIdentifier:identifier];
+			bundle.installed   = YES;
+			bundle.path        = bundlePath;
+			bundle.category    = @"VS Code";
+			bundle.name        = info[@"name"];
+			bundle.contactName = info[@"contactName"];
+			bundle.summary     = info[@"description"];
+			res[identifier] = bundle;
+		}
+
 		for(Bundle* bundle in [bundlesByPath allValues])
 		{
 			bundle.installed = NO;
@@ -730,7 +783,7 @@ namespace
 		return;
 
 	NSMutableArray* bundles = [NSMutableArray array];
-	for(Bundle* bundle : [_bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isInstalled == YES AND path != NULL"]])
+	for(Bundle* bundle : [_bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"isInstalled == YES AND path BEGINSWITH %@", [_installDirectory stringByAppendingString:@"/"]]])
 	{
 		NSMutableDictionary* dict = [NSMutableDictionary dictionaryWithDictionary:@{
 			@"uuid": [bundle.identifier UUIDString],

@@ -357,7 +357,7 @@ static NSURL* TextMateApplicationURL ()
 		if([app.pathExtension isEqualToString:@"app"])
 			return app;
 	}
-	for(NSString* identifier in @[ @"com.macromates.TextMate-dev", @"com.macromates.TextMate" ])
+	for(NSString* identifier in @[ @TEXTMATE_BUNDLE_IDENTIFIER, @"com.macromates.TextMate-dev" ])
 	{
 		if(NSURL* app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:identifier])
 			return app;

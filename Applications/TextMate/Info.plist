@@ -19,7 +19,7 @@
 	<key>CFBundleHelpBookName</key>
 	<string>${TARGET_NAME} 2 Help</string>
 	<key>CFBundleIconFile</key>
-	<string>TextMate</string>
+	<string>Rebloom</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>
@@ -1239,6 +1239,20 @@
 			<array>
 				<string>com.macromates.textmate.plugin</string>
 			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>vsix</string>
+			</array>
+			<key>CFBundleTypeIconFile</key>
+			<string>TextMate Bundle</string>
+			<key>CFBundleTypeName</key>
+			<string>VS Code Extension</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
 		</dict>
 		<dict>
 			<key>CFBundleTypeExtensions</key>

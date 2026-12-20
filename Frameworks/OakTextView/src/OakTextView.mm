@@ -4495,7 +4495,7 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 	{
 		if([[LSPManager sharedManager] hasClientForDocument:self.document])
 				[self goToDefinitionAtIndex:mouseDownIndex.index inOtherPane:YES];
-		else	[self showToolTip:@"No language server for this file. Set lspCommand in .tm_properties."];
+		else	[self showToolTip:@"No language server for this file. Turn one on in Settings → Language Servers, or for this project with lspEnabled or lspCommand in .tm_properties."];
 	}
 }
 

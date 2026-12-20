@@ -1,0 +1,359 @@
+#import "LanguageServersPreferences.h"
+#import "LSPLanguageRegistry.h"
+#import "AsdfTools.h"
+#import <OakAppKit/OakUIConstructionFunctions.h>
+
+NSString* const kLanguageServersPreferencesIdentifier = @"Language Servers";
+
+static NSString* const kColumnLanguage = @"language";
+static NSString* const kColumnEnabled  = @"enabled";
+static NSString* const kColumnCommand  = @"command";
+static NSString* const kColumnStatus   = @"status";
+
+@interface LanguageServersPreferences () <NSTableViewDelegate, NSTableViewDataSource, NSTextViewDelegate>
+{
+	NSArray<LSPLanguage*>* _languages;
+	NSMutableDictionary<NSString*, NSNumber*>* _foundCommands; // so that drawing does not search PATH
+	NSString* _editedLanguage; // whose options the text view shows
+	NSTextField* _initOptionsLabel;
+	NSTextField* _initOptionsError;
+	NSButton* _removeButton;
+	NSButton* _chooseButton;
+}
+@property (nonatomic, readwrite) NSTableView* tableView;
+@property (nonatomic, readwrite) NSTextView* optionsTextView;
+@end
+
+@implementation LanguageServersPreferences
+- (NSImage*)toolbarItemImage { return PreferencesToolbarImage(@"chevron.left.forwardslash.chevron.right", @"Language Servers", nil); }
+
+- (id)init
+{
+	if(self = [self initWithNibName:nil bundle:nil])
+	{
+		self.identifier = kLanguageServersPreferencesIdentifier;
+		self.title      = @"Language Servers";
+	}
+	return self;
+}
+
+- (void)addColumn:(NSString*)identifier title:(NSString*)title width:(CGFloat)width editable:(BOOL)editable cell:(NSCell*)cell
+{
+	NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:identifier];
+	column.title    = title;
+	column.width    = width;
+	column.editable = editable;
+	if(cell)
+		column.dataCell = cell;
+	if([identifier isEqualToString:kColumnCommand])
+	{
+		column.resizingMask = NSTableColumnAutoresizingMask|NSTableColumnUserResizingMask;
+	}
+	else
+	{
+		column.resizingMask = NSTableColumnNoResizing;
+		column.minWidth = column.maxWidth = width;
+	}
+	[_tableView addTableColumn:column];
+}
+
+static NSTextField* CreateHint (NSString* text)
+{
+	NSTextField* hint = [NSTextField wrappingLabelWithString:text];
+	hint.font       = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+	hint.textColor  = NSColor.secondaryLabelColor;
+	hint.selectable = NO;
+	[hint setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+	return hint;
+}
+
+static NSScrollView* CreateScrollView (NSView* documentView)
+{
+	NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+	scrollView.hasVerticalScroller = YES;
+	scrollView.autohidesScrollers  = YES;
+	scrollView.borderType          = NSBezelBorder;
+	scrollView.documentView        = documentView;
+	return scrollView;
+}
+
+- (void)loadView
+{
+	NSButtonCell* enabledCell = [[NSButtonCell alloc] init];
+	enabledCell.buttonType  = NSButtonTypeSwitch;
+	enabledCell.controlSize = NSControlSizeSmall;
+	enabledCell.title       = @"";
+
+	_tableView = [[NSTableView alloc] initWithFrame:NSZeroRect];
+	_tableView.allowsColumnReordering  = NO;
+	_tableView.usesAlternatingRowBackgroundColors = YES;
+	_tableView.delegate   = self;
+	_tableView.dataSource = self;
+	[self addColumn:kColumnEnabled  title:@""         width:20  editable:YES cell:enabledCell];
+	[self addColumn:kColumnLanguage title:@"Language" width:110 editable:NO  cell:nil];
+	[self addColumn:kColumnCommand  title:@"Command"  width:345 editable:YES cell:nil];
+	[self addColumn:kColumnStatus   title:@"Status"   width:70  editable:NO  cell:nil];
+	_tableView.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle; // only Command resizes
+
+	NSButton* addButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameAddTemplate] target:self action:@selector(addLanguage:)];
+	addButton.toolTip = @"Add a language";
+	_removeButton = [NSButton buttonWithImage:[NSImage imageNamed:NSImageNameRemoveTemplate] target:self action:@selector(removeLanguage:)];
+	_removeButton.toolTip = @"Remove a language you added";
+	for(NSButton* button in @[ addButton, _removeButton ])
+		button.bezelStyle = NSBezelStyleSmallSquare;
+
+	_chooseButton = OakCreateButton(@"Choose Server…");
+	_chooseButton.target  = self;
+	_chooseButton.action  = @selector(chooseServer:);
+	_chooseButton.toolTip = @"Choose the server’s executable. Arguments are kept.";
+	[_chooseButton setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSTextField* hint = CreateHint(@"Checked languages use their server in every project. A project’s .tm_properties can override this with lspEnabled and lspCommand, and its .tool-versions selects the asdf version.");
+
+	_initOptionsLabel = OakCreateLabel(@"");
+	_initOptionsError = OakCreateLabel(@"Not a JSON object: not saved.");
+	_initOptionsError.textColor = NSColor.systemRedColor;
+	_initOptionsError.hidden    = YES;
+
+	_optionsTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 580, 80)];
+	_optionsTextView.autoresizingMask = NSViewWidthSizable;
+	_optionsTextView.font             = [NSFont userFixedPitchFontOfSize:NSFont.smallSystemFontSize];
+	_optionsTextView.richText         = NO;
+	_optionsTextView.allowsUndo       = YES;
+	_optionsTextView.delegate         = self;
+	// JSON needs its quotes and dashes as typed.
+	_optionsTextView.automaticQuoteSubstitutionEnabled  = NO;
+	_optionsTextView.automaticDashSubstitutionEnabled   = NO;
+	_optionsTextView.automaticTextReplacementEnabled    = NO;
+	_optionsTextView.automaticSpellingCorrectionEnabled = NO;
+
+	NSDictionary* views = @{
+		@"languages": CreateScrollView(_tableView),
+		@"add":       addButton,
+		@"remove":    _removeButton,
+		@"hint":      hint,
+		@"choose":    _chooseButton,
+		@"label":     _initOptionsLabel,
+		@"error":     _initOptionsError,
+		@"options":   CreateScrollView(_optionsTextView),
+	};
+
+	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 622, 600)];
+	OakAddAutoLayoutViewsToSuperview(views.allValues, view);
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[languages(>=50)]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[add(==20)]-(-1)-[remove(==add)]-12-[hint]-12-[choose]-|" options:NSLayoutFormatAlignAllTop metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[label]-(>=8)-[error]-|" options:NSLayoutFormatAlignAllBaseline metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[options]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-[languages(>=50)]-8-[hint]-16-[label]-6-[options(==90)]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[add(==19)]" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:[remove(==19)]" options:0 metrics:nil views:views]];
+	self.view = view;
+
+	[self reloadSelecting:nil];
+}
+
+- (void)viewWillAppear
+{
+	[super viewWillAppear];
+	[self reloadSelecting:self.selectedLanguage.identifier]; // a server may have been installed meanwhile
+}
+
+- (void)viewWillDisappear
+{
+	[self saveInitOptions];
+	[super viewWillDisappear];
+}
+
+- (LSPLanguage*)selectedLanguage
+{
+	NSInteger row = _tableView.selectedRow;
+	return row >= 0 && row < (NSInteger)_languages.count ? _languages[row] : nil;
+}
+
+- (void)reloadSelecting:(NSString*)identifier
+{
+	_languages     = LSPLanguageRegistry.sharedInstance.languages;
+	_foundCommands = [NSMutableDictionary dictionary];
+	[_tableView reloadData];
+
+	NSUInteger row = [_languages indexOfObjectPassingTest:^BOOL(LSPLanguage* language, NSUInteger index, BOOL* stop){ return [language.identifier isEqualToString:identifier]; }];
+	[_tableView selectRowIndexes:row == NSNotFound ? [NSIndexSet indexSet] : [NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+	[self updateSelection];
+}
+
+- (void)updateSelection
+{
+	LSPLanguage* language = self.selectedLanguage;
+	_removeButton.enabled         = language.custom;
+	_chooseButton.enabled         = language != nil;
+	_optionsTextView.editable = language != nil;
+	_initOptionsLabel.stringValue = language ? [NSString stringWithFormat:@"Initialization options for %@ (JSON):", language.name] : @"Select a language to edit its initialization options.";
+
+	// Text that could not be saved stays while its language is selected.
+	if(_editedLanguage != language.identifier && ![_editedLanguage isEqualToString:language.identifier])
+	{
+		_editedLanguage = language.identifier;
+		_optionsTextView.string = language.initializationOptions ?: @"";
+		_initOptionsError.hidden    = YES;
+	}
+}
+
+- (void)saveInitOptions
+{
+	if(_editedLanguage)
+	{
+		_initOptionsError.hidden = [LSPLanguageRegistry.sharedInstance setInitOptions:_optionsTextView.string forLanguage:_editedLanguage];
+		_languages = LSPLanguageRegistry.sharedInstance.languages;
+	}
+}
+
+- (void)textDidEndEditing:(NSNotification*)notification
+{
+	[self saveInitOptions];
+}
+
+- (IBAction)addLanguage:(id)sender
+{
+	NSTextField* field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 240, 22)];
+	field.placeholderString = @"zig";
+
+	NSAlert* alert = [[NSAlert alloc] init];
+	alert.messageText     = @"Add a language";
+	alert.informativeText = @"Enter its language server identifier. For languages not in the list this is the file extension, or the grammar’s scope without “source.”.";
+	alert.accessoryView   = field;
+	[alert addButtonWithTitle:@"Add"];
+	[alert addButtonWithTitle:@"Cancel"];
+	alert.window.initialFirstResponder = field;
+	[alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response != NSAlertFirstButtonReturn)
+			return;
+		NSString* identifier = [field.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+		LSPLanguage* language = [LSPLanguageRegistry.sharedInstance addLanguageWithIdentifier:identifier];
+		if(!language)
+			NSBeep();
+		// One that is already there is selected instead.
+		[self reloadSelecting:(language ?: [LSPLanguageRegistry.sharedInstance languageForLanguageIds:@[ identifier ]]).identifier];
+		[self.tableView scrollRowToVisible:self.tableView.selectedRow];
+	}];
+}
+
+- (IBAction)removeLanguage:(id)sender
+{
+	LSPLanguage* language = self.selectedLanguage;
+	if(!language.custom)
+		return;
+	[_tableView abortEditing];
+	[LSPLanguageRegistry.sharedInstance removeLanguage:language.identifier];
+	[self reloadSelecting:nil];
+}
+
+- (void)useServerAtPath:(NSString*)path
+{
+	LSPLanguage* language = self.selectedLanguage;
+	if(!language || !path)
+		return;
+	[_tableView abortEditing];
+	[LSPLanguageRegistry.sharedInstance setCommand:LSPCommandByReplacingExecutable(language.command, path) forLanguage:language.identifier];
+	[self reloadSelecting:language.identifier];
+}
+
+- (IBAction)chooseServer:(id)sender
+{
+	LSPLanguage* language = self.selectedLanguage;
+	if(!language)
+		return;
+
+	NSOpenPanel* panel = [NSOpenPanel openPanel];
+	panel.message         = [NSString stringWithFormat:@"Choose the language server for %@.", language.name];
+	panel.prompt          = @"Choose";
+	panel.showsHiddenFiles = YES; // ~/.asdf, ~/.local
+	panel.resolvesAliases = NO;   // a link such as Homebrew’s survives updates, its target does not
+	if(NSString* current = LSPPathForCommand(language.command))
+		panel.directoryURL = [NSURL fileURLWithPath:current.stringByDeletingLastPathComponent];
+	[panel beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response != NSModalResponseOK)
+			return;
+		if([NSFileManager.defaultManager isExecutableFileAtPath:panel.URL.path])
+				[self useServerAtPath:panel.URL.path];
+		else	NSBeep();
+	}];
+}
+
+// ========================
+// = NSTableView Delegate =
+// ========================
+
+- (void)tableViewSelectionDidChange:(NSNotification*)notification
+{
+	[self saveInitOptions]; // the keyboard can change the selection without ending the edit
+	[self updateSelection];
+}
+
+- (BOOL)isCommandFound:(NSString*)command
+{
+	if(!_foundCommands[command])
+		_foundCommands[command] = @(LSPPathForCommand(command) != nil);
+	return _foundCommands[command].boolValue;
+}
+
+- (NSString*)tableView:(NSTableView*)tableView toolTipForCell:(NSCell*)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn*)column row:(NSInteger)row mouseLocation:(NSPoint)mouseLocation
+{
+	if(![column.identifier isEqualToString:kColumnStatus])
+		return nil;
+	NSString* path = LSPPathForCommand(_languages[row].command);
+	return [path.stringByDeletingLastPathComponent isEqualToString:[AsdfTools installed].shimsDirectory] ? [path stringByAppendingString:@"\nasdf picks the version from .tool-versions."] : path;
+}
+
+- (void)tableView:(NSTableView*)tableView willDisplayCell:(id)cell forTableColumn:(NSTableColumn*)column row:(NSInteger)row
+{
+	if(![column.identifier isEqualToString:kColumnStatus])
+		return;
+	LSPLanguage* language = _languages[row];
+	NSColor* color = NSColor.secondaryLabelColor;
+	if([self isCommandFound:language.command])
+		color = NSColor.systemGreenColor;
+	else if(language.enabled)
+		color = NSColor.systemRedColor;
+	[(NSTextFieldCell*)cell setTextColor:color];
+}
+
+// ==========================
+// = NSTableView DataSource =
+// ==========================
+
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)tableView
+{
+	return _languages.count;
+}
+
+- (id)tableView:(NSTableView*)tableView objectValueForTableColumn:(NSTableColumn*)column row:(NSInteger)row
+{
+	LSPLanguage* language = _languages[row];
+	if([column.identifier isEqualToString:kColumnLanguage])
+		return language.name;
+	else if([column.identifier isEqualToString:kColumnCommand])
+		return language.command;
+	else if([column.identifier isEqualToString:kColumnStatus])
+		return [self isCommandFound:language.command] ? @"Found" : @"Not found";
+
+	return @(language.enabled);
+}
+
+- (void)tableView:(NSTableView*)tableView setObjectValue:(id)value forTableColumn:(NSTableColumn*)column row:(NSInteger)row
+{
+	if(row >= (NSInteger)_languages.count)
+		return;
+
+	NSString* identifier = _languages[row].identifier;
+	if([column.identifier isEqualToString:kColumnCommand])
+	{
+		[LSPLanguageRegistry.sharedInstance setCommand:value forLanguage:identifier];
+	}
+	else if([column.identifier isEqualToString:kColumnEnabled])
+	{
+		[LSPLanguageRegistry.sharedInstance setEnabled:[value boolValue] forLanguage:identifier];
+	}
+	_languages = LSPLanguageRegistry.sharedInstance.languages; // the same rows: neither changes the order
+	[tableView setNeedsDisplay:YES];
+}
+@end

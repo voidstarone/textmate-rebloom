@@ -1,111 +1,26 @@
 #import "LSPManager.h"
 #import "LSPClient.h"
+#import "LSPServerConfiguration.h"
 #import "LSPWorkspaceEdit.h"
-#import <settings/settings.h>
+#import <Preferences/LSPLanguageRegistry.h>
 #import <text/types.h>
-#import <io/path.h>
 #import <ns/ns.h>
 #import <OakFoundation/NSString Additions.h>
 
 NSString* const LSPDiagnosticsDidChangeNotification = @"LSPDiagnosticsDidChange";
 NSString* const LSPServerStatusDidChangeNotification = @"LSPServerStatusDidChange";
 
-static NSDictionary<NSString*, NSString*>* scopeToLanguageId ()
-{
-	static NSDictionary* map = @{
-		@"source.php"           : @"php",
-		@"source.c"             : @"c",
-		@"source.c++"          : @"cpp",
-		@"source.objc"          : @"objective-c",
-		@"source.objc++"       : @"objective-cpp",
-		@"source.js"            : @"javascript",
-		@"source.ts"            : @"typescript",
-		@"source.python"        : @"python",
-		@"source.go"            : @"go",
-		@"source.rust"          : @"rust",
-		@"source.ruby"          : @"ruby",
-		@"source.java"          : @"java",
-		@"source.json"          : @"json",
-		@"source.css"           : @"css",
-		@"source.html"          : @"html",
-		@"source.shell"         : @"shellscript",
-		@"source.yaml"          : @"yaml",
-		@"source.swift"         : @"swift",
-		@"text.html.markdown"   : @"markdown",
-	};
-	return map;
-}
-
-static NSString* languageIdForScope (NSString* fileType)
-{
-	if(!fileType)
-		return @"plaintext";
-
-	NSDictionary* map = scopeToLanguageId();
-
-	// Try progressively shorter scope prefixes for best match
-	NSString* scope = fileType;
-	while(scope.length > 0)
-	{
-		NSString* langId = map[scope];
-		if(langId)
-			return langId;
-
-		NSRange lastDot = [scope rangeOfString:@"." options:NSBackwardsSearch];
-		if(lastDot.location == NSNotFound)
-			break;
-		scope = [scope substringToIndex:lastDot.location];
-	}
-
-	// Fallback: strip "source." prefix and use remainder
-	if([fileType hasPrefix:@"source."])
-		return [fileType substringFromIndex:7];
-
-	return @"plaintext";
-}
-
-// Uses shared LSPLanguageIdForExtension() from LSPClient.mm
-
-static std::vector<std::string> const& workspaceMarkers ()
-{
-	static std::vector<std::string> const markers = {
-		".git", "composer.json", "package.json", "tsconfig.json",
-		"CMakeLists.txt", "compile_commands.json", "go.mod",
-		"Cargo.toml", "pyproject.toml", "setup.py", ".clangd"
-	};
-	return markers;
-}
-
-static std::string detectWorkspaceRoot (std::string const& filePath)
-{
-	std::string dir = path::parent(filePath);
-	std::string previousDir;
-
-	while(dir != previousDir && dir != "/")
-	{
-		for(auto const& marker : workspaceMarkers())
-		{
-			if(path::exists(path::join(dir, marker)))
-				return dir;
-		}
-		previousDir = dir;
-		dir = path::parent(dir);
-	}
-
-	// No marker found — use file's directory
-	return path::parent(filePath);
-}
-
 @interface LSPManager () <LSPClientDelegate>
 {
-	NSMutableDictionary<NSString*, LSPClient*>*              _clients;
+	NSMutableDictionary<NSString*, LSPClient*>*              _clients; // by LSPServerConfiguration.key
+	NSHashTable<OakDocument*>*                               _knownDocuments; // opened and not closed, with or without a server
 	NSMutableDictionary<NSUUID*, LSPClient*>*                _documentClients;
 	NSMutableDictionary<NSUUID*, NSNumber*>*                 _documentVersions;
 	NSMutableSet<NSUUID*>*                                   _openDocuments;
 	NSMutableDictionary<NSUUID*, NSTimer*>*                  _changeTimers;
 	NSMutableDictionary<NSString*, NSArray<NSDictionary*>*>* _diagnosticsByURI;
 	NSMutableDictionary<NSString*, NSString*>*               _diagnosticReportIdentifiers;
-	NSMutableSet<NSString*>* _clearCacheRoots;
+	NSMutableSet<NSString*>* _clearCacheKeys;
 }
 @end
 
@@ -131,9 +46,11 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 		_changeTimers       = [NSMutableDictionary new];
 		_diagnosticsByURI   = [NSMutableDictionary new];
 		_diagnosticReportIdentifiers = [NSMutableDictionary new];
-		_clearCacheRoots    = [NSMutableSet new];
+		_clearCacheKeys     = [NSMutableSet new];
+		_knownDocuments     = [NSHashTable weakObjectsHashTable];
 
 		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationWillTerminate:) name:NSApplicationWillTerminateNotification object:nil];
+		[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(languageSettingsDidChange:) name:LSPLanguageSettingsDidChangeNotification object:nil];
 	}
 	return self;
 }
@@ -143,61 +60,72 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	[self shutdownAll];
 }
 
-- (NSString*)rootForClient:(LSPClient*)client
+- (NSString*)keyForClient:(LSPClient*)client
 {
-	for(NSString* root in _clients)
+	for(NSString* key in _clients)
 	{
-		if(_clients[root] == client)
-			return root;
+		if(_clients[key] == client)
+			return key;
 	}
 	return nil;
 }
 
+- (LSPServerConfiguration*)configurationForDocument:(OakDocument*)document
+{
+	if(document.disableLanguageServices)
+		return nil;
+	return [LSPServerConfiguration configurationForPath:document.path fileType:document.fileType directory:document.directory];
+}
+
+// Starts and stops servers for the documents already open.
+- (void)languageSettingsDidChange:(NSNotification*)notification
+{
+	NSMutableSet<LSPClient*>* leftClients = [NSMutableSet new];
+	for(OakDocument* document in _knownDocuments.allObjects)
+	{
+		LSPClient* client = _documentClients[document.identifier];
+		NSString* newKey  = [self configurationForDocument:document].key;
+		if(client ? [newKey isEqualToString:[self keyForClient:client]] : !newKey)
+			continue;
+
+		if(client)
+		{
+			[leftClients addObject:client];
+			// The old server's marks would otherwise stay.
+			if(document.path)
+				[self lspClient:client didReceiveDiagnostics:@[] forDocumentURI:[NSURL fileURLWithPath:document.path].absoluteString];
+			[self documentWillClose:document];
+		}
+		if(document.isLoaded)
+				[self documentDidOpen:document];
+		else	[_knownDocuments addObject:document];
+	}
+
+	for(LSPClient* client in leftClients)
+	{
+		if([_documentClients.allValues containsObject:client])
+			continue;
+		if(NSString* key = [self keyForClient:client])
+			[_clients removeObjectForKey:key];
+		client.delegate = nil; // diagnostics it still sends are not shown
+		[client shutdown];
+	}
+	[NSNotificationCenter.defaultCenter postNotificationName:LSPServerStatusDidChangeNotification object:self];
+}
+
 - (LSPClient*)clientForDocument:(OakDocument*)document
 {
-	if(document.disableLanguageServices || !document.path)
+	LSPServerConfiguration* configuration = [self configurationForDocument:document];
+	if(!configuration)
 		return nil;
 
-	std::string filePath  = to_s(document.path);
-	std::string fileType  = to_s(document.fileType);
-	std::string directory = to_s(document.directory ?: [document.path stringByDeletingLastPathComponent]);
-
-	settings_t settings = settings_for_path(filePath, fileType, directory);
-
-	std::string lspCommand = settings.get("lspCommand", "");
-	if(lspCommand.empty())
-		return nil;
-
-	bool lspEnabled = settings.get("lspEnabled", true);
-	if(!lspEnabled)
-		return nil;
-
-	// Determine workspace root
-	std::string rootPath = settings.get("lspRootPath", "");
-	if(rootPath.empty())
-		rootPath = detectWorkspaceRoot(filePath);
-
-	NSString* root = to_ns(rootPath);
-	LSPClient* client = _clients[root];
-	if(client)
+	if(LSPClient* client = _clients[configuration.key])
 		return client;
 
-	// Parse command: first whitespace-delimited token is executable, rest are args
-	std::vector<std::string> parts = path::unescape(lspCommand);
-	if(parts.empty())
-		return nil;
-
-	NSString* executable = to_ns(parts[0]);
-	NSMutableArray<NSString*>* args = [NSMutableArray new];
-	for(size_t i = 1; i < parts.size(); ++i)
-		[args addObject:to_ns(parts[i])];
-
-	std::string initOpts = settings.get("lspInitOptions", "");
-	NSString* initOptsJSON = initOpts.empty() ? nil : to_ns(initOpts);
-
-	if([_clearCacheRoots containsObject:root])
+	NSString* initOptsJSON = configuration.initializationOptions;
+	if([_clearCacheKeys containsObject:configuration.key])
 	{
-		[_clearCacheRoots removeObject:root];
+		[_clearCacheKeys removeObject:configuration.key];
 		// Merge clearCache:true into initializationOptions for servers like Intelephense
 		if(initOptsJSON.length)
 		{
@@ -215,26 +143,21 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 		}
 	}
 
-	client = [[LSPClient alloc] initWithCommand:executable arguments:args workingDirectory:root initOptions:initOptsJSON];
+	LSPClient* client = [[LSPClient alloc] initWithCommand:configuration.executable arguments:configuration.arguments workingDirectory:configuration.rootPath initOptions:initOptsJSON environment:configuration.environment];
 	client.delegate = self;
-	_clients[root] = client;
+	_clients[configuration.key] = client;
 	[NSNotificationCenter.defaultCenter postNotificationName:LSPServerStatusDidChangeNotification object:self];
 	return client;
 }
 
 - (void)documentDidOpen:(OakDocument*)document
 {
-	NSUUID* docId = document.identifier;
-	if([_openDocuments containsObject:docId])
+	if(!document)
 		return;
 
-	NSString* langId = languageIdForScope(document.fileType);
-	if([langId isEqualToString:@"plaintext"] && document.path)
-		langId = LSPLanguageIdForExtension(document.path.pathExtension);
-
-	// Don't connect plaintext files — prevents unscoped lspCommand
-	// from launching a server for every file type
-	if([langId isEqualToString:@"plaintext"])
+	[_knownDocuments addObject:document];
+	NSUUID* docId = document.identifier;
+	if([_openDocuments containsObject:docId])
 		return;
 
 	LSPClient* client = [self clientForDocument:document];
@@ -245,7 +168,7 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	_documentClients[docId]  = client;
 	_documentVersions[docId] = @1;
 
-	[client openDocument:document languageId:langId];
+	[client openDocument:document languageId:LSPLanguageIdForFile(document.path, document.fileType)];
 }
 
 - (void)documentDidChange:(OakDocument*)document
@@ -296,6 +219,7 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 
 - (void)documentWillClose:(OakDocument*)document
 {
+	[_knownDocuments removeObject:document];
 	NSUUID* docId = document.identifier;
 	if(![_openDocuments containsObject:docId])
 		return;
@@ -830,28 +754,7 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 
 - (NSString*)serverNameForDocument:(OakDocument*)document
 {
-	LSPClient* client = _documentClients[document.identifier];
-	if(!client)
-		return nil;
-
-	NSString* path = document.path;
-	if(!path)
-		return nil;
-
-	std::string filePath  = to_s(path);
-	std::string fileType  = to_s(document.fileType);
-	std::string directory = to_s(document.directory ?: [path stringByDeletingLastPathComponent]);
-
-	settings_t settings = settings_for_path(filePath, fileType, directory);
-	std::string lspCommand = settings.get("lspCommand", "");
-	if(lspCommand.empty())
-		return nil;
-
-	std::vector<std::string> parts = path::unescape(lspCommand);
-	if(parts.empty())
-		return nil;
-
-	return [[NSString stringWithCxxString:parts[0]] lastPathComponent];
+	return _documentClients[document.identifier].serverName;
 }
 
 - (void)restartServerForDocument:(OakDocument*)document
@@ -874,9 +777,9 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	}
 
 	// Remove client from _clients so a new one will be created
-	NSString* rootToRemove = [self rootForClient:client];
-	if(rootToRemove)
-		[_clients removeObjectForKey:rootToRemove];
+	NSString* keyToRemove = [self keyForClient:client];
+	if(keyToRemove)
+		[_clients removeObjectForKey:keyToRemove];
 
 	// Dissociate documents before shutdown
 	for(OakDocument* doc in affectedDocs)
@@ -922,9 +825,9 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	NSLog(@"[LSP:%@] Re-index: restarting with clearCache", client.serverName);
 
 	// Fallback: restart with clearCache in initializationOptions
-	NSString* rootToFlag = [self rootForClient:client];
-	if(rootToFlag)
-		[_clearCacheRoots addObject:rootToFlag];
+	NSString* keyToFlag = [self keyForClient:client];
+	if(keyToFlag)
+		[_clearCacheKeys addObject:keyToFlag];
 
 	[self restartServerForDocument:document];
 }
@@ -972,9 +875,9 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	NSLog(@"[LSP:%@] Handling server termination, cleaning up client", client.serverName);
 
 	// Find and remove the dead client from _clients
-	NSString* rootToRemove = [self rootForClient:client];
-	if(rootToRemove)
-		[_clients removeObjectForKey:rootToRemove];
+	NSString* keyToRemove = [self keyForClient:client];
+	if(keyToRemove)
+		[_clients removeObjectForKey:keyToRemove];
 
 	// Dissociate all documents that were using this client
 	NSMutableArray<NSUUID*>* docIdsToRemove = [NSMutableArray new];

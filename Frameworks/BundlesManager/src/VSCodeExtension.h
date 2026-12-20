@@ -1,0 +1,32 @@
+NS_ASSUME_NONNULL_BEGIN
+
+// What became of an extension’s contributions.
+@interface VSCodeConversion : NSObject
+@property (nonatomic, readonly) NSUInteger grammarCount;
+@property (nonatomic, readonly) NSUInteger settingsCount;       // languages with comment markers, bracket pairs, etc.
+@property (nonatomic, readonly) NSUInteger snippetCount;
+@property (nonatomic, readonly) NSUInteger themeCount;
+@property (nonatomic, readonly) NSArray<NSString*>* scopes;         // of the enabled grammars
+@property (nonatomic, readonly) NSArray<NSString*>* disabledScopes; // of grammars disabled because another bundle has the scope
+@property (nonatomic, readonly) NSArray<NSString*>* problems;       // what should have been converted, but could not be
+@property (nonatomic, readonly, getter = isEmpty) BOOL empty;
+@end
+
+// An unpacked VS Code extension, which can be written as a TextMate bundle. Only
+// its declarative parts (grammars, language configurations, snippets and color
+// themes) have a counterpart, its code is never run.
+@interface VSCodeExtension : NSObject
+@property (nonatomic, readonly) NSString* identifier;                       // ‘publisher.name’, safe to use as file name
+@property (nonatomic, readonly) NSString* name;
+@property (nonatomic, readonly) NSUUID* bundleIdentifier;                   // the same for all versions of the extension
+@property (nonatomic, readonly) NSArray<NSString*>* unsupportedContributions; // E.g. ‘3 commands’
+
++ (nullable instancetype)extensionWithFolder:(NSString*)folder error:(NSError**)error;
+
+// ‘scopeProviders’ has the bundles with a grammar for a scope. When one is not
+// this extension’s bundle, the extension’s grammar for it is written disabled:
+// which of two grammars with the same scope gets used is otherwise arbitrary.
+- (nullable VSCodeConversion*)writeBundleToPath:(NSString*)path scopeProviders:(NSDictionary<NSString*, NSSet<NSUUID*>*>*)scopeProviders error:(NSError**)error;
+@end
+
+NS_ASSUME_NONNULL_END

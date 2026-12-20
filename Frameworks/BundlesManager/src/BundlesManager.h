@@ -13,6 +13,8 @@ extern NSString* const kUserDefaultsLastBundleUpdateCheckKey;
 - (void)uninstallBundle:(Bundle*)aBundle;
 - (void)loadBundlesIndex;
 - (void)installBundleItemsAtPaths:(NSArray*)somePaths;
+// Converts VS Code extensions (vsix archives or folders) to bundles, asks the user, and installs them.
+- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths completionHandler:(void(^)(NSUInteger installedCount))callback;
 - (BOOL)findBundleForInstall:(bundles::item_ptr*)res;
 - (void)reloadPath:(NSString*)aPath;
 @end

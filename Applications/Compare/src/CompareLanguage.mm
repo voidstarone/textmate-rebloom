@@ -1,8 +1,7 @@
 #import "CompareLanguage.h"
 #import <document/OakDocument.h>
 #import <lsp/LSPManager.h>
-#import <settings/settings.h>
-#import <ns/ns.h>
+#import <lsp/LSPServerConfiguration.h>
 #include <stdlib.h>
 
 NSString* CompareCanonicalPath (NSString* path)
@@ -70,8 +69,7 @@ static NSCountedSet<NSUUID*>* Registrations ()
 	if(!path)
 		return nil;
 	// As LSPManager decides, without loading the file when nothing is set up.
-	settings_t const settings = settings_for_path(to_s(path), fileType ? to_s(fileType) : NULL_STR, to_s(path.stringByDeletingLastPathComponent));
-	if(settings.get("lspCommand", "").empty() || !settings.get("lspEnabled", true))
+	if(![LSPServerConfiguration configurationForPath:path fileType:fileType directory:nil])
 		return nil;
 	return [[self alloc] initWithPath:path];
 }

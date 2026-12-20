@@ -1,4 +1,4 @@
-.PHONY: all debug release clean clean-debug clean-release run package publish ship patch minor swift-build-debug swift-build-release
+.PHONY: all debug release clean clean-debug clean-release run package publish ship upload downloads patch minor swift-build-debug swift-build-release
 
 all: debug
 
@@ -42,6 +42,12 @@ publish:
 ship:
 	@bash scripts/package.sh
 	@bash scripts/publish.sh
+
+upload:
+	@bash scripts/upload.sh
+
+downloads:
+	@bash scripts/upload.sh --counts
 
 patch minor:
 	@:

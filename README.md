@@ -10,8 +10,10 @@ Added features:
 - Worktree, Folder and file comparison tool ([docs](docs/compare.md)).
 - Repository history: a commit graph of local branches and worktrees, coloured to match a sidebar of branch pills ([docs](docs/history.md)).
 - Reworked projects panel ([docs](docs/project-popup.md)).
+- Language servers set up per language in Settings → Language Servers ([docs](docs/language-servers.md)).
+- Grammars, snippets, themes and language configurations of VS Code extensions installed as bundles ([docs](docs/vscode-extensions.md)).
 - Surfaced scoped bundles in the top menu for faster access.
-- Split editor with two panes: with a language server (`lspCommand` in `.tm_properties`), ⌘-click goes to a definition in the same pane and ⌥-click or ⌥⌘-click shows it in the other one. On the definition itself, both show its references. Implementations are included; if there are several places, a menu lists them, and pressing a number picks one. Right-click a name for these and its references, callers, quick help, rename and code actions. View → Show Split Editor opens and closes the second pane. Each pane has its own tab bar; drag the line between the panes to resize them. A new second pane gets half of the space, or less if the first one would have under 80 columns.
+- Split editor with two panes: with a language server ([docs](docs/language-servers.md)), ⌘-click goes to a definition in the same pane and ⌥-click or ⌥⌘-click shows it in the other one. On the definition itself, both show its references. Implementations are included; if there are several places, a menu lists them, and pressing a number picks one. Right-click a name for these and its references, callers, quick help, rename and code actions. View → Show Split Editor opens and closes the second pane. Each pane has its own tab bar; drag the line between the panes to resize them. A new second pane gets half of the space, or less if the first one would have under 80 columns.
 
 ## Building
 
@@ -34,6 +36,16 @@ make run
 This builds the debug version and opens `build-debug/Applications/TextMate/TextMate.app`. Quit any running debug copy first, otherwise macOS brings the old one to the front instead of launching the new build.
 
 The debug build uses its own bundle ID, so it can run alongside an installed copy of TextMate.
+
+## Deploying on pull
+
+To have every `git pull` that brings changes into `main` build the release app and install it as `/Applications/TextMate Rebloom.app`, run this once per checkout:
+
+```bash
+scripts/setup_deploy_hooks.sh
+```
+
+It checks what the machine needs and installs git hooks that call `scripts/githooks/deploy`. The build runs in the background and logs to `.git/deploy.log`; if the app is open, the new one is installed when you quit it. Uncommitted changes in the checkout are built too. To deploy without a pull, run `scripts/githooks/deploy --run`.
 
 ## Legal
 

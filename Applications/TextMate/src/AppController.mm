@@ -53,6 +53,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 	NSMutableArray<OakDocument*>* documents = [NSMutableArray array];
 	NSMutableArray* itemsToInstall = [NSMutableArray array];
 	NSMutableArray* plugInsToInstall = [NSMutableArray array];
+	NSMutableArray* extensionsToInstall = [NSMutableArray array];
 	BOOL enableInstallHandler = treatFilePackageAsFolder == NO && ([NSEvent modifierFlags] & NSEventModifierFlagOption) == 0;
 	for(NSString* path in paths)
 	{
@@ -66,6 +67,10 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		{
 			[plugInsToInstall addObject:path];
 		}
+		else if(enableInstallHandler && [pathExt isEqualToString:@"vsix"])
+		{
+			[extensionsToInstall addObject:path];
+		}
 		else if([NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory)
 		{
 			[OakDocumentController.sharedInstance showFileBrowserAtPath:path];
@@ -78,6 +83,9 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 
 	if([itemsToInstall count])
 		[BundlesManager.sharedInstance installBundleItemsAtPaths:itemsToInstall];
+
+	if([extensionsToInstall count])
+		[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:extensionsToInstall completionHandler:^(NSUInteger installedCount){ }];
 
 	for(NSString* path in plugInsToInstall)
 		[TMPlugInController.sharedInstance installPlugInAtPath:path];
@@ -101,19 +109,19 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 {
 	NSMenuItem* compareToMenuItem = nil;
 	MBMenu const items = {
-		{ @"TextMate",
+		{ @TEXTMATE_APP_NAME,
 			.submenu = {
-				{ @"About TextMate",        @selector(orderFrontAboutPanel:)               },
+				{ @"About " TEXTMATE_APP_NAME,       @selector(orderFrontAboutPanel:)               },
 				{ /* -------- */ },
 				{ @"Preferences…",          @selector(showPreferences:),            @","   },
 				{ /* -------- */ },
 				{ @"Services",              .systemMenu = MBMenuTypeServices               },
 				{ /* -------- */ },
-				{ @"Hide TextMate",         @selector(hide:),                       @"h"   },
+				{ @"Hide " TEXTMATE_APP_NAME,        @selector(hide:),                       @"h"   },
 				{ @"Hide Others",           @selector(hideOtherApplications:),      @"h", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
 				{ @"Show All",              @selector(unhideAllApplications:),             },
 				{ /* -------- */ },
-				{ @"Quit TextMate",         @selector(terminate:),                  @"q"   },
+				{ @"Quit " TEXTMATE_APP_NAME,        @selector(terminate:),                  @"q"   },
 			}
 		},
 		{ @"File",

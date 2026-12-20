@@ -35,11 +35,10 @@ endif()
 
 # Info.plist variable expansion
 set(TARGET_NAME "TextMate")
+set(BUNDLE_IDENTIFIER "${TEXTMATE_BUNDLE_IDENTIFIER}")
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
-  set(BUNDLE_IDENTIFIER "com.macromates.TextMate")
-  set(BUNDLE_NAME "TextMate")
+  set(BUNDLE_NAME "${TEXTMATE_APP_NAME}")
 else()
-  set(BUNDLE_IDENTIFIER "com.macromates.TextMate-dev")
   set(BUNDLE_NAME "TextMate-dev")
 endif()
 set(APP_MIN_OS "${CMAKE_OSX_DEPLOYMENT_TARGET}")

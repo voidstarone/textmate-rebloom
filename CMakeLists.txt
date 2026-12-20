@@ -27,6 +27,18 @@ add_compile_definitions(
   "REST_API=\"https://api.textmate.org\""
 )
 
+# Product identity. Debug builds keep their own ID so they run beside a release.
+set(TEXTMATE_APP_NAME "TextMate Rebloom")
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  set(TEXTMATE_BUNDLE_IDENTIFIER "com.ratbum.TextMateRebloom")
+else()
+  set(TEXTMATE_BUNDLE_IDENTIFIER "com.macromates.TextMate-dev")
+endif()
+add_compile_definitions(
+  "TEXTMATE_APP_NAME=\"${TEXTMATE_APP_NAME}\""
+  "TEXTMATE_BUNDLE_IDENTIFIER=\"${TEXTMATE_BUNDLE_IDENTIFIER}\""
+)
+
 # Debug: -Os + ASan (rave debug config uses -Os)
 set(CMAKE_C_FLAGS_DEBUG "-Os -g -fsanitize=address -fno-omit-frame-pointer" CACHE STRING "" FORCE)
 set(CMAKE_CXX_FLAGS_DEBUG "-Os -g -fsanitize=address -fno-omit-frame-pointer" CACHE STRING "" FORCE)

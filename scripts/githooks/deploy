@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Builds the release app and installs it in /Applications after a pull into
+# main. Installed by scripts/setup_deploy_hooks.sh. Runs in the background and
+# logs to .git/deploy.log.
+#
+#   scripts/githooks/deploy --run    deploy now, in the foreground
+#
+# DEPLOY_DIR overrides where the app goes, CS_IDENTITY what signs it.
+set -u
+app_name="TextMate Rebloom"
+root="$(git rev-parse --show-toplevel)" || exit 0
+gitdir="$(git -C "$root" rev-parse --absolute-git-dir)"
+log="$gitdir/deploy.log"
+
+if [[ "${1:-}" != --run ]]; then
+	# During a rebase's post-rewrite HEAD is already back on the branch.
+	[[ "$(git -C "$root" symbolic-ref --quiet --short HEAD)" == main ]] || exit 0
+	# A session of its own, so closing the terminal doesn't stop the build.
+	nohup perl -MPOSIX=setsid -e 'setsid(); exec @ARGV or die $!' "$0" --run >> "$log" 2>&1 < /dev/null &
+	echo "Deploying $app_name in the background: tail -f $log"
+	exit 0
+fi
+
+unset $(git rev-parse --local-env-vars)
+cd "$root" || exit 1
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+built="build-release/Applications/TextMate/TextMate.app"
+dir="${DEPLOY_DIR:-/Applications}"
+installed="$dir/$app_name.app"
+staged="$dir/.$app_name.app.new"
+previous="$dir/.$app_name.app.old"
+
+say() { echo "$(date '+%F %T') $*"; }
+notify() { osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title (item 2 of argv)' -e 'end run' "$1" "$app_name" >/dev/null 2>&1 || true; }
+fail() { say "$* FAILED; the installed app is unchanged"; notify "Deploy failed: see $log"; exit 1; }
+running() { pgrep -f "^$installed/Contents/" >/dev/null; }
+
+# A pull during a deploy waits for it, then checks again. The lock belongs to
+# the open file, so it outlives perl and goes when this script ends.
+exec 9> "$gitdir/deploy.lock"
+perl -e 'use Fcntl ":flock"; open(my $f, ">&=", 9) or die $!; flock($f, LOCK_EX) or die $!' || exit 1
+trap 'rm -rf "$staged"' EXIT
+
+identity="${CS_IDENTITY:-}"
+if [[ -z "$identity" ]]; then
+	identity="-"
+	security find-identity -v -p codesigning | grep -q '"Developer ID Application' && identity="Developer ID Application"
+fi
+
+while :; do
+	head="$(git rev-parse --short HEAD)"
+	dirty=""
+	[[ -z "$(git status --porcelain)" ]] || dirty=" plus uncommitted changes"
+	say "building $head$dirty"
+	git submodule update --init --recursive 9>&- || fail "submodule update for $head"
+	make release CS_IDENTITY="$identity" 9>&- || fail "build of $head"
+	codesign --verify --deep --strict "$built" || fail "signature check of $head"
+
+	if diff -rq "$built" "$installed" >/dev/null 2>&1; then
+		say "$head is already installed"
+	else
+		rm -rf "$staged"
+		ditto "$built" "$staged" || fail "copy of $head to $dir"
+		# Replacing a running app breaks it, and quitting it could lose work.
+		if running; then
+			say "$head is built; waiting for $app_name to quit"
+			notify "Update ready: quit to install $head"
+			while running; do sleep 2; done
+		fi
+		[[ "$(git rev-parse --short HEAD)" == "$head" ]] || continue
+
+		rm -rf "$previous"
+		if [[ -e "$installed" ]]; then
+			mv "$installed" "$previous" || fail "moving the old app aside"
+		fi
+		if ! mv "$staged" "$installed"; then
+			[[ ! -e "$previous" ]] || mv "$previous" "$installed"
+			fail "install of $head"
+		fi
+		rm -rf "$previous"
+		say "installed $head in $installed"
+		notify "Installed $head"
+	fi
+	[[ "$(git rev-parse --short HEAD)" == "$head" ]] && exit 0
+done

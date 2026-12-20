@@ -3,7 +3,7 @@
 #import "LSPFileWatcher.h"
 #import "LSPFileWatchRegistration.h"
 #import <io/FSEventsManager.h>
-#import <io/environment.h>
+#import <Preferences/LSPLanguageRegistry.h>
 #import <nlohmann/json.hpp>
 #import <oak/debug.h>
 #import <ns/ns.h>
@@ -206,6 +206,11 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 
 - (instancetype)initWithCommand:(NSString*)command arguments:(NSArray<NSString*>*)arguments workingDirectory:(NSString*)workingDirectory initOptions:(NSString*)initOptionsJSON
 {
+	return [self initWithCommand:command arguments:arguments workingDirectory:workingDirectory initOptions:initOptionsJSON environment:nil];
+}
+
+- (instancetype)initWithCommand:(NSString*)command arguments:(NSArray<NSString*>*)arguments workingDirectory:(NSString*)workingDirectory initOptions:(NSString*)initOptionsJSON environment:(NSDictionary<NSString*, NSString*>*)environment
+{
 	if(self = [super init])
 	{
 		_serverName = command.lastPathComponent;
@@ -228,28 +233,11 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 		_stdoutPipe = [NSPipe pipe];
 		_stderrPipe = [NSPipe pipe];
 
-		// Build environment first — we need PATH for executable resolution
 		NSMutableDictionary* env = [NSProcessInfo.processInfo.environment mutableCopy];
-		auto const& tmEnv = oak::basic_environment();
-		auto it = tmEnv.find("PATH");
-		if(it != tmEnv.end())
-			env[@"PATH"] = to_ns(it->second);
+		env[@"PATH"] = LSPSearchPath();
+		[env addEntriesFromDictionary:environment ?: @{ }];
 
-		// Resolve bare command names via PATH
-		NSString* resolvedCommand = command;
-		if(![command hasPrefix:@"/"])
-		{
-			NSString* path = env[@"PATH"] ?: @"/usr/bin:/bin:/usr/sbin:/sbin";
-			for(NSString* dir in [path componentsSeparatedByString:@":"])
-			{
-				NSString* candidate = [dir stringByAppendingPathComponent:command];
-				if([[NSFileManager defaultManager] isExecutableFileAtPath:candidate])
-				{
-					resolvedCommand = candidate;
-					break;
-				}
-			}
-		}
+		NSString* resolvedCommand = LSPPathForExecutable(command) ?: command;
 
 		_task = [[NSTask alloc] init];
 		_task.executableURL      = [NSURL fileURLWithPath:resolvedCommand];

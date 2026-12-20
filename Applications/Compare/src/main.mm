@@ -305,7 +305,7 @@ int main (int argc, char const* argv[])
 		NSString* executable = to_ns(path::resolve(executablePath.data()));
 		NSBundle* bundle = [NSBundle bundleWithPath:executable.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent];
 		NSBundle* containingBundle = [NSBundle bundleWithPath:bundle.bundlePath.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent.stringByDeletingLastPathComponent];
-		if([containingBundle.bundleIdentifier hasPrefix:@"com.macromates.TextMate"])
+		if([containingBundle.bundleIdentifier isEqualToString:@TEXTMATE_BUNDLE_IDENTIFIER])
 			bundle = containingBundle;
 		if(bundle.bundleIdentifier)
 			oak::application_t::set_path(to_s(bundle.bundlePath));

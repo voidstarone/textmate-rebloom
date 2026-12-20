@@ -95,6 +95,24 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	}];
 }
 
+- (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)paths completionHandler:(void(^)())callback
+{
+	id token = [[NSObject alloc] init]; // shows as busy
+	[self willChangeValueForKey:@"bundlesBeingInstalled"];
+	[_bundlesBeingInstalled addObject:token];
+	[self didChangeValueForKey:@"bundlesBeingInstalled"];
+
+	self.bundleInstallActivityText = @"Converting VS Code extensions…";
+	[BundlesManager.sharedInstance installVSCodeExtensionsAtPaths:paths completionHandler:^(NSUInteger installedCount){
+		self.bundleInstallActivityText = installedCount == 0 ? nil : (installedCount == 1 ? @"Installed one VS Code extension." : [NSString stringWithFormat:@"Installed %lu VS Code extensions.", installedCount]);
+
+		[self willChangeValueForKey:@"bundlesBeingInstalled"];
+		[_bundlesBeingInstalled removeObject:token];
+		[self didChangeValueForKey:@"bundlesBeingInstalled"];
+		callback();
+	}];
+}
+
 - (void)uninstallBundle:(Bundle*)bundle
 {
 	[BundlesManager.sharedInstance uninstallBundle:bundle];
@@ -180,7 +198,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	return tableColumn;
 }
 
-- (void)loadView
+- (void)updateCategories
 {
 	NSMutableSet* categories = [NSMutableSet set];
 	for(Bundle* bundle in BundlesManager.sharedInstance.bundles)
@@ -188,7 +206,18 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 		if(NSString* category = bundle.category)
 			[categories addObject:category];
 	}
-	_scopeBar.labels = [[categories allObjects] sortedArrayUsingSelector:@selector(localizedCompare:)];
+
+	NSArray* labels = [[categories allObjects] sortedArrayUsingSelector:@selector(localizedCompare:)];
+	if(![_scopeBar.labels isEqualToArray:labels])
+	{
+		self.selectedIndex = NSNotFound; // is an index into the old labels
+		_scopeBar.labels = labels;
+	}
+}
+
+- (void)loadView
+{
+	[self updateCategories];
 
 	_searchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
 	_searchField.controlSize = NSControlSizeSmall;
@@ -256,6 +285,9 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	NSButton* updateBundlesCheckbox = [NSButton checkboxWithTitle:@"Check for and install updates automatically" target:nil action:nil];
 	NSButton* contextualMenusCheckbox = [NSButton checkboxWithTitle:@"Show menus for bundles relevant to the current project and file" target:nil action:nil];
 
+	NSButton* addExtensionButton = [NSButton buttonWithTitle:@"Add VS Code Extension…" target:self action:@selector(addVSCodeExtension:)];
+	addExtensionButton.toolTip = @"Install the grammars, language configurations, snippets and color themes of a VS Code extension";
+
 	NSTextField* statusTextField = [NSTextField labelWithString:@""];
 	statusTextField.textColor = NSColor.secondaryLabelColor;
 	statusTextField.font = [NSFont messageFontOfSize:NSFont.smallSystemFontSize];
@@ -286,6 +318,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 		@"scrollView":    scrollView,
 		@"updateBundles": updateBundlesCheckbox,
 		@"contextMenus":  contextualMenusCheckbox,
+		@"addExtension":  addExtensionButton,
 		@"footer":        footerView,
 	};
 
@@ -294,7 +327,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-8-[scopeBar]-(>=8)-[search(>=50,<=100,==100@250)]-8-|"        options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[scrollView(>=50)]-|"                                         options:0 metrics:nil views:views]];
-	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[updateBundles]-(>=8)-|"                                      options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[updateBundles]-(>=8)-[addExtension]-|"                       options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[contextMenus]-(>=8)-|"                                       options:0 metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|[footer]|"                                                     options:NSLayoutFormatAlignAllCenterY metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-8-[search]-8-[scrollView(>=50)]-[updateBundles]-[contextMenus]-20-[footer]|" options:0 metrics:nil views:views]];
@@ -321,6 +354,30 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	[statusTextField   bind:NSValueBinding   toObject:BundleInstallHelper.sharedInstance withKeyPath:@"activityText" options:nil];
 
 	self.view = view;
+}
+
+- (void)addVSCodeExtension:(id)sender
+{
+	NSOpenPanel* panel = [NSOpenPanel openPanel];
+	panel.message                 = @"Choose VS Code extensions: .vsix files or folders of installed extensions.";
+	panel.prompt                  = @"Add";
+	panel.canChooseDirectories    = YES;
+	panel.allowsMultipleSelection = YES;
+	panel.allowedContentTypes     = @[ [UTType typeWithFilenameExtension:@"vsix"], UTTypeFolder ];
+
+	NSURL* extensionsURL = [NSURL fileURLWithPath:[NSHomeDirectory() stringByAppendingPathComponent:@".vscode/extensions"] isDirectory:YES];
+	if([extensionsURL checkResourceIsReachableAndReturnError:nil])
+		panel.directoryURL = extensionsURL;
+
+	[panel beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response){
+		if(response != NSModalResponseOK)
+			return;
+
+		[panel orderOut:self];
+		[BundleInstallHelper.sharedInstance installVSCodeExtensionsAtPaths:[panel.URLs valueForKey:@"path"] completionHandler:^{
+			[self updateCategories];
+		}];
+	}];
 }
 
 - (void)viewWillAppear

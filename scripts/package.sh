@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # ── Configuration ────────────────────────────────────────────────────
-APP_NAME="TextMate"
+APP_NAME="TextMate Rebloom"
+FILE_NAME="TextMate-Rebloom"
 IDENTITY="Developer ID Application"
 # Notarization credentials. Prefer a keychain profile (xcrun notarytool
 # store-credentials <name>): a password on notarytool's command line is
@@ -42,7 +43,7 @@ echo "    Signature OK"
 
 # ── Notarize ─────────────────────────────────────────────────────────
 echo "==> Creating zip for notarization"
-NOTARIZE_ZIP="$BUILD_DIR/$APP_NAME-$VERSION-notarize.zip"
+NOTARIZE_ZIP="$BUILD_DIR/$FILE_NAME-$VERSION-notarize.zip"
 ditto -c -k --keepParent "$APP_PATH" "$NOTARIZE_ZIP"
 
 echo "==> Submitting for notarization (this may take a few minutes)"
@@ -67,9 +68,12 @@ echo "==> Stapling notarization ticket"
 xcrun stapler staple "$APP_PATH"
 
 # ── Package as .tar.gz ───────────────────────────────────────────────
-TGZ_PATH="$BUILD_DIR/$APP_NAME-$VERSION.tar.gz"
+TGZ_PATH="$BUILD_DIR/$FILE_NAME-$VERSION.tar.gz"
 echo "==> Creating $TGZ_PATH"
-tar -czf "$TGZ_PATH" -C "$(dirname "$APP_PATH")" "$APP_NAME.app"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+ditto "$APP_PATH" "$STAGE/$APP_NAME.app" # the bundle's file name is not part of its signature
+tar -czf "$TGZ_PATH" -C "$STAGE" "$APP_NAME.app"
 
 TGZ_SHA=$(shasum -a 256 "$TGZ_PATH" | awk '{print $1}')
 

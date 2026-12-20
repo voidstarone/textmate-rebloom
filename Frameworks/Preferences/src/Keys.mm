@@ -138,6 +138,7 @@ NSString* const kUserDefaultsLineNumberFontNameKey      = @"lineNumberFontName";
 // =======
 
 NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey = @"lspShowInlineDiagnostics";
+NSString* const kUserDefaultsLSPLanguagesKey             = @"lspLanguages";
 
 // ==============
 // = Formatters =

@@ -90,6 +90,8 @@ extern NSString* const kUserDefaultsLineNumberFontNameKey;
 // =======
 
 extern NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey;
+// Settings per language, see LSPLanguageRegistry.
+extern NSString* const kUserDefaultsLSPLanguagesKey;
 
 // ==============
 // = Formatters =
