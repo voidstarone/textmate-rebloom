@@ -13,3 +13,4 @@ target_link_libraries(Preferences PRIVATE "-framework Cocoa")
 
 textmate_add_tests(Preferences)
 textmate_add_serial_tests(Preferences LanguageList t_language_list.mm)
+textmate_add_serial_tests(Preferences ExtensionSearch t_extension_search.mm)

@@ -2,7 +2,9 @@
 #import "NativeBundlesViewController.h"
 #import "VSCodeExtensionsViewController.h"
 #import "Keys.h"
+#import "BundleInstallHelper.h"
 #import <BundlesManager/BundlesManager.h>
+#import <BundlesManager/OpenVSXRegistry.h>
 #import <OakAppKit/OakUIConstructionFunctions.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -20,10 +22,12 @@ NSString* const kBundlesPreferencesIdentifier = @"Bundles";
 
 - (instancetype)init
 {
-	return [self initWithBundlesSource:BundlesManager.sharedInstance];
+	return [self initWithBundlesSource:BundlesManager.sharedInstance extensionRegistry:[[OpenVSXRegistry alloc] init] installHandler:^(NSString* path, NSString* identifier, void(^done)(NSArray<Bundle*>* installed)){
+		[BundleInstallHelper.sharedInstance installVSCodeExtensionAtPath:path withIdentifier:identifier completionHandler:done];
+	}];
 }
 
-- (instancetype)initWithBundlesSource:(NSObject*)source
+- (instancetype)initWithBundlesSource:(NSObject*)source extensionRegistry:(id <VSCodeExtensionRegistry>)registry installHandler:(ExtensionInstallHandler)handler
 {
 	if(self = [super initWithNibName:nil bundle:nil])
 	{
@@ -33,7 +37,7 @@ NSString* const kBundlesPreferencesIdentifier = @"Bundles";
 
 		_tabs = @[
 			[[NativeBundlesViewController alloc] initWithBundlesSource:source],
-			[[VSCodeExtensionsViewController alloc] initWithBundlesSource:source],
+			[[VSCodeExtensionsViewController alloc] initWithBundlesSource:source registry:registry installHandler:handler],
 		];
 		for(BundleListViewController* tab in _tabs)
 			[self addChildViewController:tab];

@@ -95,6 +95,7 @@ extern NSString* const kUserDefaultsLanguageChoicesKey;
 // The parsers in use without having been chosen.
 extern NSString* const kUserDefaultsLanguageParsersUsedKey;
 extern NSString* const kUserDefaultsBundlesPreferencesTabKey;
+extern NSString* const kUserDefaultsOnlySearchInstalledExtensionsKey;
 // Settings per language, see LSPLanguageRegistry.
 extern NSString* const kUserDefaultsLSPLanguagesKey;
 // Updated servers of VS Code extensions are used without asking again.

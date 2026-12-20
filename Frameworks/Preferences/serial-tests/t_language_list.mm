@@ -1,6 +1,7 @@
 #import "support.h"
+#import "fake_registry.h"
 
-static NSArray<NSString*>* const kStoredKeys = @[ kUserDefaultsLanguageChoicesKey, kUserDefaultsLSPLanguagesKey, kUserDefaultsLanguageParsersUsedKey, kUserDefaultsBundlesPreferencesTabKey ];
+static NSArray<NSString*>* const kStoredKeys = @[ kUserDefaultsLanguageChoicesKey, kUserDefaultsLSPLanguagesKey, kUserDefaultsLanguageParsersUsedKey, kUserDefaultsBundlesPreferencesTabKey, kUserDefaultsOnlySearchInstalledExtensionsKey ];
 
 static void WithCleanSettings (void(^block)())
 {
@@ -31,6 +32,11 @@ static void Relaunch ()
 	for(NSString* key in kStoredKeys)
 		[NSUserDefaults.standardUserDefaults setObject:stored[key] forKey:key];
 	[LanguageChoices.sharedInstance activate];
+}
+
+static BundlesPreferences* BundlesPage ()
+{
+	return [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource() extensionRegistry:[[FakeRegistry alloc] init] installHandler:nil];
 }
 
 static LanguageList* List ()
@@ -439,7 +445,7 @@ void test_bundles_page_tabs ()
 		Bundle* microsoft  = ListBundle(f.bundle("Python", "ms-python.python"), nil);
 		Bundle* example    = ListBundle(f.bundle("Python", "example.other"), nil);
 
-		BundlesPreferences* page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		BundlesPreferences* page = BundlesPage();
 		(void)page.view;
 		OAK_ASSERT_EQ(page.tabs.count, 2);
 		NativeBundlesViewController* bundles       = (id)page.tabs[0];
@@ -455,13 +461,14 @@ void test_bundles_page_tabs ()
 		OAK_ASSERT(([[extensions.tableView.tableColumns valueForKey:@"identifier"] isEqual:@[ kBundleColumnInstalled, @"name", @"extensionIdentifier", @"extensionVersion", @"textSummary" ]]));
 
 		// By name and identifier
+		extensions.onlySearchesInstalled = YES;
 		extensions.searchField.stringValue = @"MS-Py";
 		[extensions.searchField sendAction:extensions.searchField.action to:extensions.searchField.target];
 		OAK_ASSERT([extensions.arrangedBundles isEqual:@[ microsoft ]]);
 		OAK_ASSERT(extensions.emptyMessage == nil);
 		extensions.searchField.stringValue = @"nothing";
 		[extensions.searchField sendAction:extensions.searchField.action to:extensions.searchField.target];
-		OAK_ASSERT_EQ(to_s(extensions.emptyMessage), "No Extensions Match “nothing”");
+		OAK_ASSERT_EQ(to_s(extensions.emptyMessage), "No Installed Extensions Match “nothing”");
 		extensions.searchField.stringValue = @"";
 		[extensions.searchField sendAction:extensions.searchField.action to:extensions.searchField.target];
 
@@ -477,14 +484,14 @@ void test_bundles_page_tabs ()
 void test_bundles_page_remembers_the_tab ()
 {
 	WithCleanSettings(^{
-		BundlesPreferences* page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		BundlesPreferences* page = BundlesPage();
 		(void)page.view;
 		page.tabControl.selectedSegment = 1;
 		[page.tabControl sendAction:page.tabControl.action to:page.tabControl.target];
 		OAK_ASSERT(page.selectedTab == page.tabs[1]);
 		OAK_ASSERT([page.selectedTab.view isDescendantOf:page.view]);
 
-		page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		page = BundlesPage();
 		(void)page.view;
 		OAK_ASSERT(page.selectedTab == page.tabs[1]);
 		OAK_ASSERT_EQ(page.tabControl.selectedSegment, 1);
@@ -501,7 +508,7 @@ void test_bundles_page_reveals_a_hidden_bundle ()
 		for(int i = 0; i < 100; ++i)
 			ListBundle(f.bundle("Bundle " + std::to_string(i)), @"Other");
 
-		BundlesPreferences* page = [[BundlesPreferences alloc] initWithBundlesSource:BundlesSource()];
+		BundlesPreferences* page = BundlesPage();
 		OAK_ASSERT([page revealItem:second.identifier.UUIDString]); // before it was shown
 		OAK_ASSERT(page.selectedTab == page.tabs[1]);
 		OAK_ASSERT([page.selectedTab.selectedBundles isEqual:@[ second ]]);

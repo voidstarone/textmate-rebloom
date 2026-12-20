@@ -141,6 +141,7 @@ NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey = @"lspShowInlineDiagno
 NSString* const kUserDefaultsLanguageChoicesKey          = @"languageChoices";
 NSString* const kUserDefaultsLanguageParsersUsedKey      = @"languageParsersUsed";
 NSString* const kUserDefaultsBundlesPreferencesTabKey    = @"bundlesPreferencesTab";
+NSString* const kUserDefaultsOnlySearchInstalledExtensionsKey = @"onlySearchInstalledExtensions";
 NSString* const kUserDefaultsLSPLanguagesKey             = @"lspLanguages";
 NSString* const kUserDefaultsLSPFollowExtensionUpdatesKey = @"lspFollowExtensionUpdates";
 
