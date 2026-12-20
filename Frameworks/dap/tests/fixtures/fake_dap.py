@@ -94,6 +94,7 @@ if scenario == "close-output":
     time.sleep(60)
 
 pending_launch = None
+source = "/tmp/a.c"
 while True:
     request = read()
     if request is None:
@@ -133,6 +134,7 @@ while True:
             capabilities["exceptionBreakpointFilters"] = [{"filter": "all", "label": "All"}, {"filter": "uncaught", "label": "Uncaught", "default": True}, 7]
         respond(request, **capabilities)
     elif command in ("launch", "attach"):
+        source = request["arguments"].get("source", source)
         if scenario == "launch-fails":
             write(frame(make({"type": "response", "request_seq": request["seq"], "command": command, "success": False, "message": "short", "body": {"error": {"id": 1, "format": "No program {path}.", "variables": {"path": "/x"}}}})))
             continue
@@ -176,7 +178,7 @@ while True:
         if scenario == "stale":
             stack_request = request  # answered after the program was resumed
             continue
-        respond(request, stackFrames=[{"id": 10, "name": "add", "line": 4, "column": 2, "source": {"path": "/tmp/a.c"}}, {"id": 11, "name": "start", "line": 1, "column": 0, "source": {"path": "/x", "sourceReference": 5}}, "junk"])
+        respond(request, stackFrames=[{"id": 10, "name": "add", "line": 4, "column": 2, "source": {"path": source}}, {"id": 11, "name": "start", "line": 1, "column": 0, "source": {"path": "/x", "sourceReference": 5}}, "junk"])
     elif command == "scopes":
         respond(request, scopes=[{"name": "Locals", "variablesReference": 100, "expensive": False}])
     elif command == "variables":

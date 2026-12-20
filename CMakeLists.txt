@@ -179,6 +179,7 @@ add_subdirectory(Frameworks/Find)
 add_subdirectory(Frameworks/FileBrowser)
 add_subdirectory(Frameworks/OakTextView)
 add_subdirectory(Frameworks/document)
+add_subdirectory(Frameworks/Debugger)
 add_subdirectory(Frameworks/DocumentWindow)
 add_subdirectory(Frameworks/CommitWindow)
 
