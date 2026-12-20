@@ -77,6 +77,10 @@ namespace ng
 
 		void begin_refresh_cycle (ng::ranges_t const& selection, ng::ranges_t const& highlightRanges = ng::ranges_t());
 		std::vector<CGRect> end_refresh_cycle (ng::ranges_t const& selection, CGRect visibleRect, ng::ranges_t const& highlightRanges = ng::ranges_t());
+
+		// Lay out everything draw() needs and return the damage, so that it can be invalidated before drawing starts.
+		std::vector<CGRect> prepare_to_draw (CGRect visibleRect, ng::ranges_t const& selection, ng::ranges_t const& highlightRanges = ng::ranges_t());
+		bool has_damage () const { return !_dirty_rects.empty(); }
 		void did_update_scopes (size_t from, size_t to);
 
 		ng::index_t index_above (ng::index_t const& index) const;

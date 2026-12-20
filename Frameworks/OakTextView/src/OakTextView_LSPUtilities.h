@@ -54,25 +54,7 @@ struct refresh_helper_t
 				}
 
 				auto damagedRects = documentView->end_refresh_cycle(merge(documentView->ranges(), [_self markedRanges]), [_self visibleRect], [_self liveSearchRanges]);
-
-				NSRect r = [[_self enclosingScrollView] documentVisibleRect];
-				CGFloat extraH = [_self hasGhostText] ? [_self ghostTextExtraHeight] : 0;
-				NSSize newSize = NSMakeSize(std::max(NSWidth(r), documentView->width()), std::max(NSHeight(r), documentView->height() + extraH));
-				if(!NSEqualSizes([_self frame].size, newSize))
-					[_self setFrameSize:newSize];
-
-				NSView* gutterView = find_gutter_view([[_self enclosingScrollView] superview]);
-				for(auto const& rect : damagedRects)
-				{
-					[_self setNeedsDisplayInRect:rect];
-					if(gutterView)
-					{
-						NSRect r = rect;
-						r.origin.x = 0;
-						r.size.width = NSWidth([gutterView frame]);
-						[gutterView setNeedsDisplayInRect:r];
-					}
-				}
+				[_self applyLayoutDamage:damagedRects];
 
 				if(_revision != documentView->revision() || _selection != documentView->ranges() || _self.needsEnsureSelectionIsInVisibleArea)
 				{
@@ -85,18 +67,6 @@ struct refresh_helper_t
 	}
 
 private:
-	static NSView* find_gutter_view (NSView* view)
-	{
-		for(NSView* candidate in [view subviews])
-		{
-			if([candidate isKindOfClass:NSClassFromString(@"GutterView")])
-				return candidate;
-			else if(NSView* res = find_gutter_view(candidate))
-				return res;
-		}
-		return nil;
-	}
-
 	OakTextView* _self;
 	std::weak_ptr<document_view_t> _document_view;
 	size_t _revision;
