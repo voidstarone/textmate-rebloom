@@ -1,6 +1,6 @@
 # Language servers
 
-**Settings → Language Servers** lists the languages with the language server each one uses. The same page opens from **Language Server Settings…** in the status bar's LSP menu.
+**Settings → Language Servers** lists the languages with the language server each one uses. The same page opens from **Language Server Settings…** in the status bar's LSP menu. Servers can also be turned on and off in **Settings → [Languages](languages.md)**, among the other parts of a language.
 
 - **The checkbox** turns the language's server on in every project. All are off at first. A project can override this, see [Per project](#per-project).
 - **Command** is the server and its arguments. Clear it to get the default command back, or that of the [VS Code extension](#servers-of-vs-code-extensions) you chose. **Source** shows which of these is used. **Choose Server…** picks the executable of the selected language's server and keeps the arguments. TextMate does not install servers; **Status** shows whether the executable was found, and its tooltip where.
@@ -12,7 +12,7 @@ Changes apply to open files at once, starting and stopping servers as needed. Fi
 
 ## Servers of VS Code extensions
 
-An installed [VS Code extension](vscode-extensions.md) can have another server for a language than the default. It is never used by itself: select the language, choose the extension next to **Server**, and confirm the command that TextMate shows. Choose **Default** to stop using it. Choosing does not turn the language on, its checkbox does.
+An installed [VS Code extension](vscode-extensions.md) can have another server for a language than the default. It is never used by itself: select the language, choose the extension next to **Server**, and confirm the command that TextMate shows. Choose **Default** to stop using it. Choosing does not turn the language on, its checkbox does. In **Settings → Languages**, turning on the extension's server does both, after the same confirmation.
 
 What runs for a file is, in this order:
 

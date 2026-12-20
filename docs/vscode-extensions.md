@@ -15,7 +15,7 @@ Before anything is installed, a summary lists what each extension adds, and what
 
 Everything else needs VS Code to run the extension's code: commands, completion, debuggers, views, and so on. An extension that only has those can't be installed, unless its language server is known to TextMate.
 
-Such a server is not used unless you choose it in **Settings → Language Servers**, see [Language servers](language-servers.md#servers-of-vs-code-extensions). Until then, nothing of the extension's code is run. If the server is part of the extension, install the extension from its unpacked folder and keep that folder: the bundle has only the folder's location, not the server. The summary shows the server's command, or that it can't be used.
+Such a server is not used unless you choose it in **Settings → Languages** or **Settings → Language Servers**, see [Language servers](language-servers.md#servers-of-vs-code-extensions). Until then, nothing of the extension's code is run. If the server is part of the extension, install the extension from its unpacked folder and keep that folder: the bundle has only the folder's location, not the server. The summary shows the server's command, or that it can't be used.
 
 Some details differ:
 
@@ -45,7 +45,9 @@ Differences from VS Code:
 
 ## Languages you already have
 
-When another bundle has a grammar for the same scope, such as `source.python`, the extension's grammar is installed but disabled, and its language configuration is left out: having two would make it arbitrary which is used. To switch, disable the other bundle's grammar in the Bundle Editor and install the extension again.
+When another bundle has a grammar for the same language, such as Python, the extension's grammar and language configuration are installed but off, so that the other bundle stays in charge. To switch, turn on the extension's parser in **Settings → Languages**, see [Languages](languages.md). Its language configuration then follows.
+
+Extensions added with an earlier version of TextMate lack their language configuration in this case, and their grammar is shown as disabled in the Bundle Editor. Add them again to be able to switch.
 
 ## Updating and removing
 
