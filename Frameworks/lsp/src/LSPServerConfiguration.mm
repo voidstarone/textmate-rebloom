@@ -1,65 +1,12 @@
 #import "LSPServerConfiguration.h"
 #import "LSPClient.h"
 #import <Preferences/AsdfTools.h>
+#import <Preferences/LSPLanguageIds.h>
 #import <Preferences/LSPLanguageRegistry.h>
 #import <BundlesManager/VSCodeLanguageServer.h>
 #import <settings/settings.h>
 #import <io/path.h>
 #import <ns/ns.h>
-
-static NSDictionary<NSString*, NSString*>* scopeToLanguageId ()
-{
-	static NSDictionary* map = @{
-		@"source.php"           : @"php",
-		@"source.c"             : @"c",
-		@"source.c++"          : @"cpp",
-		@"source.objc"          : @"objective-c",
-		@"source.objc++"       : @"objective-cpp",
-		@"source.js"            : @"javascript",
-		@"source.ts"            : @"typescript",
-		@"source.python"        : @"python",
-		@"source.go"            : @"go",
-		@"source.rust"          : @"rust",
-		@"source.ruby"          : @"ruby",
-		@"source.java"          : @"java",
-		@"source.json"          : @"json",
-		@"source.css"           : @"css",
-		@"source.html"          : @"html",
-		@"source.shell"         : @"shellscript",
-		@"source.yaml"          : @"yaml",
-		@"source.swift"         : @"swift",
-		@"text.html.markdown"   : @"markdown",
-	};
-	return map;
-}
-
-static NSString* languageIdForScope (NSString* fileType)
-{
-	if(!fileType)
-		return @"plaintext";
-
-	NSDictionary* map = scopeToLanguageId();
-
-	// Try progressively shorter scope prefixes for best match
-	NSString* scope = fileType;
-	while(scope.length > 0)
-	{
-		NSString* langId = map[scope];
-		if(langId)
-			return langId;
-
-		NSRange lastDot = [scope rangeOfString:@"." options:NSBackwardsSearch];
-		if(lastDot.location == NSNotFound)
-			break;
-		scope = [scope substringToIndex:lastDot.location];
-	}
-
-	// Fallback: strip "source." prefix and use remainder
-	if([fileType hasPrefix:@"source."])
-		return [fileType substringFromIndex:7];
-
-	return @"plaintext";
-}
 
 static std::vector<std::string> const& workspaceMarkers ()
 {
@@ -93,7 +40,7 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 
 NSString* LSPLanguageIdForFile (NSString* path, NSString* fileType)
 {
-	NSString* languageId = languageIdForScope(fileType);
+	NSString* languageId = LSPLanguageIdForScope(fileType);
 	if([languageId isEqualToString:@"plaintext"] && path)
 		languageId = LSPLanguageIdForExtension(path.pathExtension);
 	return languageId;

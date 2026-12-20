@@ -1,4 +1,5 @@
 #import "CopilotManager.h"
+#import <Preferences/LSPLanguageIds.h>
 #import "LSPClient.h"
 #import <settings/settings.h>
 #import <io/environment.h>
