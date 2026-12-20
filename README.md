@@ -12,6 +12,28 @@ Added features:
 - Reworked projects panel ([docs](docs/project-popup.md)).
 - Surfaced scoped bundles in the top menu for faster access.
 
+## Building
+
+Requires macOS 14 or later, Xcode (or its command line tools), CMake and Ninja. Swift is optional; without it the OakSwiftUI framework is skipped.
+
+```bash
+brew install cmake ninja
+git submodule update --init --recursive
+make
+```
+
+`make` produces an incremental debug build with AddressSanitizer enabled. Use `make release` for an optimized build, and `make clean` to remove both build directories.
+
+## Running
+
+```bash
+make run
+```
+
+This builds the debug version and opens `build-debug/Applications/TextMate/TextMate.app`. Quit any running debug copy first, otherwise macOS brings the old one to the front instead of launching the new build.
+
+The debug build uses its own bundle ID, so it can run alongside an installed copy of TextMate.
+
 ## Legal
 
 The source for TextMate is released under the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
