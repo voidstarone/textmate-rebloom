@@ -301,11 +301,15 @@ static NSScrollView* CreateScrollView (NSView* documentView)
 	});
 }
 
-- (void)selectLanguage:(NSString*)identifier
+- (BOOL)revealItem:(NSString*)identifier
 {
+	if(![LSPLanguageRegistry.sharedInstance languageWithIdentifier:identifier])
+		return NO;
 	(void)self.view; // loads it
+	[self saveInitOptions];
 	[self reloadSelecting:identifier];
 	[_tableView scrollRowToVisible:_tableView.selectedRow];
+	return YES;
 }
 
 - (void)useExtensionServer:(VSCodeLanguageServer*)server

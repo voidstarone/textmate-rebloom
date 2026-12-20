@@ -2,7 +2,8 @@
 #import "LanguageChoices.h"
 #import "LSPLanguageIds.h"
 #import "LSPLanguageRegistry.h"
-#import <BundlesManager/InstallVSCodeExtensions.h>
+#import "LanguageServersPreferences.h"
+#import "PluginCatalog.h"
 #import <BundlesManager/VSCodeLanguageServer.h>
 #import <ns/ns.h>
 
@@ -22,6 +23,8 @@
 @property (nonatomic, readwrite) NSString* title;
 @property (nonatomic, readwrite) NSString* detail;
 @property (nonatomic, readwrite) NSString* note;
+@property (nonatomic, readwrite) NSString* fullTitle;
+@property (nonatomic, readwrite) SettingsLink* link;
 @property (nonatomic, readwrite) NSControlStateValue state;
 @property (nonatomic, readwrite, getter = isSwitchable) BOOL switchable;
 @property (nonatomic, readwrite) NSString* serverLanguageIdentifier;
@@ -63,12 +66,6 @@ static NSArray<NSString*>* NamesWithLimit (NSArray<NSString*>* names, NSUInteger
 	return [[names subarrayWithRange:NSMakeRange(0, limit)] arrayByAddingObject:[NSString stringWithFormat:@"%lu more", names.count - limit]];
 }
 
-static NSString* ExtensionIdentifier (bundles::item_ptr const& bundle)
-{
-	std::string identifier;
-	return plist::get_key_path(bundle->plist(), to_s([NSString stringWithFormat:@"%@.%@", kBundleInfoVSCodeExtensionKey, kVSCodeExtensionIdentifierKey]), identifier) ? to_ns(identifier) : nil;
-}
-
 static LanguageNodeKind KindForPart (bundles::part_t part)
 {
 	switch(part)
@@ -98,6 +95,7 @@ static NSString* const kDisabledNote   = @"This was disabled in the Bundle Edito
 {
 	LanguageChoices* _choices;
 	LSPLanguageRegistry* _registry;
+	PluginCatalog* _catalog;
 	bundles::languages_ptr _index;
 	NSDictionary<NSString*, LSPLanguage*>* _serverLanguages; // language → the one whose server it uses
 }
@@ -105,12 +103,13 @@ static NSString* const kDisabledNote   = @"This was disabled in the Bundle Edito
 @end
 
 @implementation LanguageList
-- (instancetype)initWithChoices:(LanguageChoices*)choices serverRegistry:(LSPLanguageRegistry*)registry
+- (instancetype)initWithChoices:(LanguageChoices*)choices serverRegistry:(LSPLanguageRegistry*)registry catalog:(PluginCatalog*)catalog
 {
 	if(self = [super init])
 	{
 		_choices  = choices;
 		_registry = registry;
+		_catalog  = catalog;
 		[self reload];
 	}
 	return self;
@@ -136,8 +135,20 @@ static BOOL IsListed (bundles::language_t const& language)
 	return language.parsers.size() > 1 || std::any_of(language.parsers.begin(), language.parsers.end(), [](bundles::item_ptr const& parser){ return !parser->hidden_from_user(); });
 }
 
+// The name with what tells it apart from others having a parser for the language
+- (NSString*)qualifiedNameOfBundle:(bundles::item_ptr const&)bundle inLanguage:(bundles::language_t const&)language
+{
+	PluginOrigin* origin = [_catalog originOfBundle:bundle];
+	BOOL const isAmbiguous = std::any_of(language.parsers.begin(), language.parsers.end(), [&](bundles::item_ptr const& parser){
+		bundles::item_ptr const other = parser->bundle();
+		return other && other != bundle && other->name() == bundle->name() && [[_catalog originOfBundle:other].qualifier isEqualToString:origin.qualifier];
+	});
+	return [NSString stringWithFormat:@"%@ (%@)", to_ns(bundle->name()), isAmbiguous && origin.path ? origin.path : origin.qualifier];
+}
+
 - (void)reload
 {
+	[_catalog reload];
 	_index = bundles::languages();
 
 	NSMutableDictionary<NSString*, LSPLanguage*>* languageForId = [NSMutableDictionary dictionary];
@@ -162,14 +173,17 @@ static BOOL IsListed (bundles::language_t const& language)
 		node.identifier = identifier;
 		node.kind       = LanguageNodeKindLanguage;
 		node.title      = to_ns(language.name);
+		node.fullTitle  = node.title;
 		node.state      = language.parser ? NSControlStateValueOn : NSControlStateValueOff;
 		node->_language = language.identifier;
 		if(!language.parser)
 			node.detail = @"No parser";
-		else if(language.parsers.size() > 1 && language.parser->bundle())
-			node.detail = [NSString stringWithFormat:@"%lu parsers, using that of %@", language.parsers.size(), to_ns(language.parser->bundle()->name())];
-		else
+		else if(!language.parser->bundle())
 			node.detail = @"";
+		else if(language.parsers.size() > 1)
+			node.detail = [NSString stringWithFormat:@"%lu parsers, using that of %@", language.parsers.size(), [self qualifiedNameOfBundle:language.parser->bundle() inLanguage:language]];
+		else
+			node.detail = [NSString stringWithFormat:@"Parser of %@", [self qualifiedNameOfBundle:language.parser->bundle() inLanguage:language]];
 
 		NSMutableArray* words = [NSMutableArray arrayWithObject:to_ns(language.name)];
 		for(auto const& scope : language.scopes)
@@ -245,11 +259,10 @@ static BOOL IsListed (bundles::language_t const& language)
 	for(auto const& plugin : _index->plugins(language))
 	{
 		LanguageNode* node = [self nodeOfKind:LanguageNodeKindPlugin identifier:[prefix stringByAppendingString:to_ns(to_s(plugin.bundle->uuid()))] title:to_ns(plugin.bundle->name()) language:language bundle:plugin.bundle];
-		if(NSString* extension = ExtensionIdentifier(plugin.bundle))
-		{
-			node.detail = @"VS Code extension";
-			nodeForExtension[extension] = node;
-		}
+		PluginOrigin* origin = [_catalog originOfBundle:plugin.bundle];
+		[self setOrigin:origin ofPlugin:node];
+		if(origin.extensionIdentifier)
+			nodeForExtension[origin.extensionIdentifier] = node;
 
 		NSMutableArray<LanguageNode*>* parts = [NSMutableArray array];
 		for(auto const& parser : plugin.parsers)
@@ -268,8 +281,32 @@ static BOOL IsListed (bundles::language_t const& language)
 	[self addServersToPlugins:res extensions:nodeForExtension language:language];
 
 	for(LanguageNode* node in res)
+	{
 		[self updateStateOfPlugin:node];
+		[self describePartsOfPlugin:node language:language];
+	}
 	return res;
+}
+
+- (void)setOrigin:(PluginOrigin*)origin ofPlugin:(LanguageNode*)node
+{
+	node.detail    = origin.text;
+	node.link      = origin.link;
+	node.fullTitle = [NSString stringWithFormat:@"%@ (%@)", node.title, origin.qualifier];
+	node.note      = origin.path ? [NSString stringWithFormat:@"%@\n%@", origin.text, origin.path] : origin.text;
+}
+
+// So that they can be told apart without seeing the plugin's row
+- (void)describePartsOfPlugin:(LanguageNode*)plugin language:(bundles::language_t const&)language
+{
+	NSString* languageName = to_ns(language.name);
+	for(LanguageNode* part in plugin.children)
+	{
+		NSString* context = [NSString stringWithFormat:@"%@, for %@", plugin.fullTitle, languageName];
+		part.fullTitle = [NSString stringWithFormat:@"%@ — %@", part.title, context];
+		part.note      = part.note ? [NSString stringWithFormat:@"%@\n%@", context, part.note] : context;
+	}
+	plugin.fullTitle = [NSString stringWithFormat:@"%@, for %@", plugin.fullTitle, languageName];
 }
 
 - (LanguageNode*)nodeForParser:(bundles::item_ptr const&)parser language:(bundles::language_t const&)language plugin:(LanguageNode*)plugin
@@ -331,10 +368,13 @@ static BOOL IsListed (bundles::language_t const& language)
 	}
 	NSString* shared = sharedWith.count ? [NSString stringWithFormat:@"also for %@", [NamesWithLimit(sharedWith, 3) componentsJoinedByString:@", "]] : nil;
 
+	SettingsLink* serverLink = [SettingsLink linkToItem:serverLanguage.identifier inPane:kLanguageServersPreferencesIdentifier title:@"Server Options"];
 	auto add = [&](LanguageNode* plugin, VSCodeLanguageServer* server, NSString* command){
-		LanguageNode* node = [self nodeOfKind:LanguageNodeKindServer identifier:[plugin.identifier stringByAppendingString:@"/server"] title:@"Language server" language:language bundle:plugin->_bundle];
+		LanguageNode* node = [self nodeOfKind:LanguageNodeKindServer identifier:[plugin.identifier stringByAppendingString:@"/server"] title:[@"Language server: " stringByAppendingString:command] language:language bundle:plugin->_bundle];
 		node.server = server;
-		node.detail = shared ?: (server ? command : @"");
+		node.link   = serverLink;
+		NSString* origin = server ? [@"from " stringByAppendingString:server.extensionIdentifier] : (serverLanguage.hasOwnCommand ? @"your own command" : @"built-in default");
+		node.detail = shared ? [NSString stringWithFormat:@"%@, %@", origin, shared] : origin;
 		node.state  = serverLanguage.enabled && (server ? serverLanguage.usesExtensionServer && [server isEqual:serverLanguage.chosenExtensionServer] : !serverLanguage.usesExtensionServer) ? NSControlStateValueOn : NSControlStateValueOff;
 
 		NSMutableArray* notes = [NSMutableArray arrayWithObject:command];
@@ -360,7 +400,7 @@ static BOOL IsListed (bundles::language_t const& language)
 		if(!plugin)
 		{
 			plugin = [self nodeOfKind:LanguageNodeKindPlugin identifier:[NSString stringWithFormat:@"%@/%@", identifier, server.extensionIdentifier] title:server.extensionName language:language bundle:bundles::item_ptr()];
-			plugin.detail = @"VS Code extension";
+			[self setOrigin:[_catalog originOfServer:server] ofPlugin:plugin];
 			[plugins addObject:plugin];
 		}
 		add(plugin, server, server.command);
@@ -370,10 +410,12 @@ static BOOL IsListed (bundles::language_t const& language)
 	if(command.length)
 	{
 		LanguageNode* plugin = [self nodeOfKind:LanguageNodeKindPlugin identifier:[identifier stringByAppendingString:@"/default-server"] title:@"Language server" language:language bundle:bundles::item_ptr()];
-		plugin.detail = serverLanguage.hasOwnCommand ? @"your own command" : @"default";
+		plugin.detail    = serverLanguage.hasOwnCommand ? @"Your own command" : @"Built-in default of TextMate";
+		plugin.note      = plugin.detail;
+		plugin.fullTitle = [NSString stringWithFormat:@"Language server (%@)", serverLanguage.hasOwnCommand ? @"your own command" : @"built-in default"];
+		plugin.link      = serverLink;
 		[plugins addObject:plugin];
 		add(plugin, nil, command);
-		plugin.children.firstObject.title = command;
 	}
 }
 

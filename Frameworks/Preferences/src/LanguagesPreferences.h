@@ -1,4 +1,5 @@
 #import "Preferences.h"
+#import "SettingsLink.h"
 
 @class LanguageList;
 
@@ -9,6 +10,6 @@
 @property (nonatomic, readonly) NSImage* toolbarItemImage;
 @property (nonatomic, readonly) NSOutlineView* outlineView;
 @property (nonatomic, readonly) NSSearchField* searchField;
-// Called with the LSPLanguage whose server's command and options should be shown.
-@property (nonatomic, copy) void(^showServerOptions)(NSString* languageIdentifier);
+// Opens the places where plugins and servers are managed.
+@property (nonatomic, weak) id <SettingsNavigator> navigator;
 @end

@@ -1,21 +1,26 @@
 #import "LanguagesPreferences.h"
 #import "LanguageChoices.h"
 #import "LanguageList.h"
+#import "LanguageServersPreferences.h"
+#import "PluginCatalog.h"
 #import "LSPLanguageRegistry.h"
 #import "LSPServerApproval.h"
+#import <BundlesManager/BundlesManager.h>
 #import <OakAppKit/OakUIConstructionFunctions.h>
 
 static NSUserInterfaceItemIdentifier const kColumnName   = @"name";
 static NSUserInterfaceItemIdentifier const kColumnDetail = @"detail";
+static NSUserInterfaceItemIdentifier const kColumnLink   = @"link";
 static NSUserInterfaceItemIdentifier const kSwitchCell   = @"switch";
 static NSUserInterfaceItemIdentifier const kRadioCell    = @"radio";
 
-static NSString* const kHint = @"Select a row to learn more about it. A language has one parser and one language server: turning one on turns off the others, and clicking the one in use turns it off.";
+static NSString* const kHint = @"Space switches the selected row, Return opens where it is managed. A language has one parser and one language server: turning one on turns off the others, and clicking the one in use turns it off.";
 
-// Space switches the selected row, as elsewhere in the system.
+// Space switches the selected row, and Return follows its link.
 @interface LanguagesOutlineView : NSOutlineView
 @property (nonatomic, weak) id switchTarget;
 @property (nonatomic) SEL switchAction;
+@property (nonatomic) SEL linkAction;
 @end
 
 @implementation LanguagesOutlineView
@@ -23,11 +28,13 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 {
 	if([event.charactersIgnoringModifiers isEqualToString:@" "] && self.selectedRow != -1)
 			[NSApp sendAction:_switchAction to:_switchTarget from:self];
+	else if([event.charactersIgnoringModifiers isEqualToString:@"\r"] && self.selectedRow != -1)
+			[NSApp sendAction:_linkAction to:_switchTarget from:self];
 	else	[super keyDown:event];
 }
 @end
 
-@interface LanguagesPreferences () <NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate>
+@interface LanguagesPreferences () <NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate, NSMenuDelegate>
 {
 	LanguageList* _list;
 	NSArray<LanguageNode*>* _languages; // those shown
@@ -65,7 +72,7 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 
 - (void)loadView
 {
-	_list = _list ?: [[LanguageList alloc] initWithChoices:LanguageChoices.sharedInstance serverRegistry:LSPLanguageRegistry.sharedInstance];
+	_list = _list ?: [[LanguageList alloc] initWithChoices:LanguageChoices.sharedInstance serverRegistry:LSPLanguageRegistry.sharedInstance catalog:[[PluginCatalog alloc] initWithBundlesSource:BundlesManager.sharedInstance]];
 
 	_searchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
 	_searchField.placeholderString     = @"Language, scope, file type or bundle";
@@ -77,20 +84,29 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 	LanguagesOutlineView* outlineView = [[LanguagesOutlineView alloc] initWithFrame:NSZeroRect];
 	outlineView.switchTarget = self;
 	outlineView.switchAction = @selector(switchSelectedNode:);
+	outlineView.linkAction   = @selector(openLinkOfSelectedNode:);
 	_outlineView = outlineView;
+	_outlineView.menu = [[NSMenu alloc] init];
+	_outlineView.menu.delegate = self;
 
 	NSTableColumn* nameColumn = [[NSTableColumn alloc] initWithIdentifier:kColumnName];
 	nameColumn.title = @"Language";
-	nameColumn.width = 330;
+	nameColumn.width = 250;
 	NSTableColumn* detailColumn = [[NSTableColumn alloc] initWithIdentifier:kColumnDetail];
-	detailColumn.title = @"Details";
-	detailColumn.width = 220;
-	for(NSTableColumn* column in @[ nameColumn, detailColumn ])
+	detailColumn.title = @"Origin";
+	detailColumn.width = 330;
+	NSTableColumn* linkColumn = [[NSTableColumn alloc] initWithIdentifier:kColumnLink];
+	linkColumn.title        = @"Managed in";
+	linkColumn.width        = 136;
+	linkColumn.minWidth     = 136;
+	linkColumn.maxWidth     = 136;
+	for(NSTableColumn* column in @[ nameColumn, detailColumn, linkColumn ])
 	{
 		column.editable = NO;
 		[_outlineView addTableColumn:column];
 	}
 	_outlineView.outlineTableColumn              = nameColumn;
+	_outlineView.autoresizesOutlineColumn        = NO; // would push the links out of view
 	_outlineView.allowsColumnReordering          = NO;
 	_outlineView.usesAlternatingRowBackgroundColors = YES;
 	_outlineView.columnAutoresizingStyle         = NSTableViewUniformColumnAutoresizingStyle;
@@ -123,7 +139,7 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 		@"note":      _noteLabel,
 		@"server":    _serverOptionsButton,
 	};
-	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 622, 600)];
+	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 860, 600)];
 	OakAddAutoLayoutViewsToSuperview(views.allValues, view);
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[search]-|" options:0 metrics:nil views:views]];
 	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[languages(>=50)]-|" options:0 metrics:nil views:views]];
@@ -137,6 +153,12 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsDidChange:) name:LanguageChoicesDidChangeNotification object:nil];
 	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsDidChange:) name:LSPLanguageSettingsDidChangeNotification object:nil];
+}
+
+- (void)viewWillAppear
+{
+	[super viewWillAppear];
+	[self reload]; // the installed bundles may be others than when the page was last shown
 }
 
 - (LanguageNode*)selectedNode
@@ -220,9 +242,58 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 
 - (IBAction)showServerOptions:(id)sender
 {
-	NSString* identifier = self.selectedNode.serverLanguageIdentifier;
-	if(identifier && _showServerOptions)
-		_showServerOptions(identifier);
+	if(NSString* identifier = self.selectedNode.serverLanguageIdentifier)
+		[self openLink:[SettingsLink linkToItem:identifier inPane:kLanguageServersPreferencesIdentifier title:nil]];
+}
+
+- (void)openLink:(SettingsLink*)link
+{
+	if(link && ![_navigator openLink:link])
+	{
+		NSBeep();
+		[self reload]; // what it led to is gone
+	}
+}
+
+- (IBAction)openLinkOfSelectedNode:(id)sender
+{
+	LanguageNode* node = self.selectedNode;
+	if(node.kind != LanguageNodeKindLanguage && !node.link) // a part is managed with its plugin
+		node = [_outlineView parentForItem:node];
+	if(node.link)
+			[self openLink:node.link];
+	else	NSBeep();
+}
+
+- (IBAction)takeLinkFrom:(id)sender
+{
+	NSInteger row = [_outlineView rowForView:sender];
+	LanguageNode* node = row == -1 ? nil : [_outlineView itemAtRow:row];
+	[self openLink:node.link];
+}
+
+- (IBAction)takeLinkFromMenuItem:(NSMenuItem*)sender
+{
+	[self openLink:sender.representedObject];
+}
+
+- (void)menuNeedsUpdate:(NSMenu*)menu
+{
+	[menu removeAllItems];
+	NSInteger row = _outlineView.clickedRow != -1 ? _outlineView.clickedRow : _outlineView.selectedRow;
+	LanguageNode* node = row == -1 ? nil : [_outlineView itemAtRow:row];
+	NSMutableArray<SettingsLink*>* links = [NSMutableArray array];
+	for(LanguageNode* ancestor = node; ancestor; ancestor = [_outlineView parentForItem:ancestor])
+	{
+		if(ancestor.link && ![[links valueForKey:@"title"] containsObject:ancestor.link.title])
+			[links addObject:ancestor.link];
+	}
+	for(SettingsLink* link in links)
+	{
+		NSMenuItem* item = [menu addItemWithTitle:link.title action:@selector(takeLinkFromMenuItem:) keyEquivalent:@""];
+		item.target            = self;
+		item.representedObject = link;
+	}
 }
 
 - (IBAction)switchSelectedNode:(id)sender
@@ -354,18 +425,52 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 	button.allowsMixedState  = node.state == NSControlStateValueMixed;
 	button.state             = node.state;
 	button.enabled           = node.isSwitchable;
-	button.accessibilityHelp = node.note ?: node.detail;
+	button.accessibilityLabel = node.fullTitle;
+	button.accessibilityHelp  = node.note;
+	return cell;
+}
+
+- (NSTableCellView*)linkCellForNode:(LanguageNode*)node
+{
+	if(!node.link)
+		return nil;
+
+	NSTableCellView* cell = [_outlineView makeViewWithIdentifier:kColumnLink owner:self];
+	if(!cell)
+	{
+		cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+		cell.identifier = kColumnLink;
+		NSButton* button = [NSButton buttonWithTitle:@"" target:self action:@selector(takeLinkFrom:)];
+		button.bordered          = NO;
+		button.font              = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+		button.contentTintColor  = NSColor.linkColor;
+		button.accessibilityRole = NSAccessibilityLinkRole;
+		OakAddAutoLayoutViewsToSuperview(@[ button ], cell);
+		[NSLayoutConstraint activateConstraints:@[
+			[button.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:2],
+			[button.trailingAnchor constraintLessThanOrEqualToAnchor:cell.trailingAnchor constant:-2],
+			[button.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+		]];
+	}
+	NSButton* button = cell.subviews.firstObject;
+	button.title              = node.link.title;
+	button.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", node.link.title, node.fullTitle];
+	button.toolTip            = button.accessibilityLabel;
 	return cell;
 }
 
 - (NSView*)outlineView:(NSOutlineView*)outlineView viewForTableColumn:(NSTableColumn*)column item:(LanguageNode*)node
 {
+	if([column.identifier isEqualToString:kColumnLink])
+		return [self linkCellForNode:node];
+
 	NSTableCellView* cell;
 	if([column.identifier isEqualToString:kColumnDetail])
 	{
 		cell = [self textCellWithIdentifier:kColumnDetail];
 		cell.textField.stringValue = node.detail ?: @"";
 		cell.textField.textColor   = NSColor.secondaryLabelColor;
+		cell.textField.font        = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
 	}
 	else if(node.kind == LanguageNodeKindLanguage)
 	{
@@ -376,7 +481,7 @@ static NSString* const kHint = @"Select a row to learn more about it. A language
 	{
 		cell = [self buttonCellForNode:node];
 	}
-	cell.toolTip = node.note;
+	cell.toolTip = node.note ?: node.detail;
 	return cell;
 }
 

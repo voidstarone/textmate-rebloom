@@ -1,5 +1,6 @@
 #import <bundles/bundles.h>
 #import <plist/ascii.h>
+#import <BundlesManager/Bundle.h>
 #import <BundlesManager/VSCodeLanguageServer.h>
 #import <ns/ns.h>
 #import "../src/Keys.h"
@@ -7,6 +8,8 @@
 #import "../src/LanguageList.h"
 #import "../src/LanguagesPreferences.h"
 #import "../src/LanguageServersPreferences.h"
+#import "../src/BundlesPreferences.h"
+#import "../src/PluginCatalog.h"
 #import "../src/LSPLanguageRegistry.h"
 
 // Bundles with made up items, as several plugins for some languages
@@ -24,7 +27,7 @@ struct fixture_t
 
 	bundles::item_ptr bundle (std::string const& name, std::string const& extension = "")
 	{
-		return add(bundles::kItemTypeBundle, "{ name = '" + name + "'; " + (extension.empty() ? "" : "vscodeExtension = { identifier = '" + extension + "'; };") + " }");
+		return add(bundles::kItemTypeBundle, "{ name = '" + name + "'; " + (extension.empty() ? "" : "vscodeExtension = { identifier = '" + extension + "'; version = '1.2'; };") + " }");
 	}
 
 	bundles::item_ptr grammar (std::string const& name, std::string const& scope, std::string const& extra = "")
@@ -56,5 +59,22 @@ struct fixture_t
 	std::vector<bundles::item_ptr> items;
 	bundles::item_ptr _bundle;
 };
+
+// What the Bundles page lists, in place of the user's own
+static NSMutableDictionary* BundlesSource ()
+{
+	static NSMutableDictionary* const res = [NSMutableDictionary dictionaryWithObject:@[ ] forKey:@"bundles"];
+	return res;
+}
+
+static Bundle* ListBundle (bundles::item_ptr const& item, NSString* category, BOOL installed = YES)
+{
+	Bundle* bundle = [[Bundle alloc] initWithIdentifier:[[NSUUID alloc] initWithUUIDString:to_ns(to_s(item->uuid()))]];
+	bundle.name      = to_ns(item->name());
+	bundle.category  = category;
+	bundle.installed = installed;
+	[BundlesSource() setValue:[[BundlesSource() valueForKey:@"bundles"] arrayByAddingObject:bundle] forKey:@"bundles"];
+	return bundle;
+}
 
 static std::string const kOffByDefault = "isDisabled = 1; isOffByDefault = 1;";

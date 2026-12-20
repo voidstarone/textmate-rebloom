@@ -98,13 +98,8 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 	{
 		_preferencesViewController = contentViewController;
 
-		LanguageServersPreferences* languageServers = [[LanguageServersPreferences alloc] init];
-		LanguagesPreferences* languages             = [[LanguagesPreferences alloc] init];
-		__weak Preferences* weakSelf = self;
-		languages.showServerOptions = ^(NSString* language){
-			[languageServers selectLanguage:language];
-			[weakSelf showWindowWithPaneIdentifier:languageServers.identifier];
-		};
+		LanguagesPreferences* languages = [[LanguagesPreferences alloc] init];
+		languages.navigator = self;
 
 		NSArray<NSViewController <PreferencesPaneProtocol>*>* viewControllers = @[
 			[[FilesPreferences alloc] init],
@@ -113,7 +108,7 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 			[[VariablesPreferences alloc] init],
 			[[FormattersPreferences alloc] init],
 			languages,
-			languageServers,
+			[[LanguageServersPreferences alloc] init],
 			[[TerminalPanelPreferences alloc] init],
 			[[TerminalPreferences alloc] init],
 			[[AdvancedPreferences alloc] init]
@@ -149,6 +144,18 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 	[NSUserDefaults.standardUserDefaults setObject:identifier forKey:kMASPreferencesSelectedViewKey];
 	[self showWindow:self];
 	_preferencesViewController.selectedViewIdentifier = identifier;
+}
+
+- (BOOL)openLink:(SettingsLink*)link
+{
+	if(!link.paneIdentifier) // the Bundle Editor depends on this framework, so ask the application
+		return [NSApp sendAction:@selector(editBundleItemWithUUIDString:) to:nil from:link.itemIdentifier];
+
+	NSViewController* viewController = [_preferencesViewController viewControllerForIdentifier:link.paneIdentifier];
+	if(![viewController conformsToProtocol:@protocol(SettingsItemRevealing)] || ![(id <SettingsItemRevealing>)viewController revealItem:link.itemIdentifier])
+		return NO;
+	[self showWindowWithPaneIdentifier:link.paneIdentifier];
+	return YES;
 }
 
 - (void)windowDidMove:(NSNotification*)aNotification

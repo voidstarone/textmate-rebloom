@@ -6,6 +6,8 @@
 #import <OakAppKit/OakUIConstructionFunctions.h>
 #import <OakAppKit/OakScopeBarView.h>
 
+NSString* const kBundlesPreferencesIdentifier = @"Bundles";
+
 static NSUserInterfaceItemIdentifier const kTableColumnIdentifierInstalled   = @"Installed";
 static NSUserInterfaceItemIdentifier const kTableColumnIdentifierBundleName  = @"BundleName";
 static NSUserInterfaceItemIdentifier const kTableColumnIdentifierWebLink     = @"WebLink";
@@ -156,6 +158,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	OakScopeBarViewController* _scopeBar;
 	NSSearchField*             _searchField;
 	NSTableView*               _bundlesTableView;
+	NSObject*                  _source;
 }
 @property (nonatomic) NSUInteger selectedIndex;
 @end
@@ -163,11 +166,17 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 @implementation BundlesPreferences
 - (NSImage*)toolbarItemImage { return PreferencesToolbarImage(@"puzzlepiece.extension", @"Bundles", [NSWorkspace.sharedWorkspace iconForContentType:[UTType typeWithFilenameExtension:@"tmbundle"]]); }
 
-- (id)init
+- (instancetype)init
+{
+	return [self initWithBundlesSource:BundlesManager.sharedInstance];
+}
+
+- (instancetype)initWithBundlesSource:(NSObject*)source
 {
 	if(self = [self initWithNibName:nil bundle:nil])
 	{
-		self.identifier = @"Bundles";
+		_source = source;
+		self.identifier = kBundlesPreferencesIdentifier;
 		self.title      = @"Bundles";
 
 		_enabledCategories = [NSMutableSet set];
@@ -201,7 +210,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 - (void)updateCategories
 {
 	NSMutableSet* categories = [NSMutableSet set];
-	for(Bundle* bundle in BundlesManager.sharedInstance.bundles)
+	for(Bundle* bundle in [_source valueForKey:@"bundles"])
 	{
 		if(NSString* category = bundle.category)
 			[categories addObject:category];
@@ -336,7 +345,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	// = Bindings =
 	// ============
 
-	[_arrayController bind:NSContentBinding toObject:BundlesManager.sharedInstance withKeyPath:@"bundles" options:nil];
+	[_arrayController bind:NSContentBinding toObject:_source withKeyPath:@"bundles" options:nil];
 	[_scopeBar bind:NSValueBinding toObject:self withKeyPath:@"selectedIndex" options:nil];
 
 	[_bundlesTableView bind:NSContentBinding          toObject:_arrayController withKeyPath:@"arrangedObjects" options:nil];
@@ -387,6 +396,7 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 
 - (void)viewDidAppear
 {
+	[self scrollToSelection];
 	NSResponder* firstResponder = self.view.window.firstResponder;
 	if(!firstResponder || firstResponder == self.view.window || ([firstResponder isKindOfClass:[NSView class]] && [(NSView*)firstResponder isDescendantOf:self.view]))
 		[self.view.window makeFirstResponder:_bundlesTableView];
@@ -399,6 +409,45 @@ static NSUserInterfaceItemIdentifier const kTableColumnIdentifierDescription = @
 	if(_selectedIndex < _scopeBar.labels.count)
 		[_enabledCategories addObject:_scopeBar.labels[_selectedIndex]];
 	[self filterStringDidChange:self];
+}
+
+- (NSTableView*)tableView              { return _bundlesTableView; }
+- (NSSearchField*)searchField          { return _searchField; }
+- (NSArray<Bundle*>*)selectedBundles   { return _arrayController.selectedObjects; }
+
+- (BOOL)revealItem:(NSString*)identifier
+{
+	(void)self.view; // loads it
+	NSUUID* uuid = [[NSUUID alloc] initWithUUIDString:identifier];
+	Bundle* bundle;
+	for(Bundle* candidate in [_source valueForKey:@"bundles"])
+	{
+		if([candidate.identifier isEqual:uuid])
+			bundle = candidate;
+	}
+	if(!bundle)
+		return NO;
+
+	[self updateCategories];
+	if(_searchField.stringValue.length && ![bundle.name localizedStandardContainsString:_searchField.stringValue])
+		_searchField.stringValue = @"";
+
+	// Extensions are found in their category, for others a category is not imposed
+	NSUInteger index = bundle.category ? [_scopeBar.labels indexOfObject:bundle.category] : NSNotFound;
+	if([bundle.category isEqualToString:kBundleCategoryVSCode] || _enabledCategories.count)
+			self.selectedIndex = index;
+	else	[self filterStringDidChange:self];
+
+	[_arrayController setSelectedObjects:@[ bundle ]];
+	[self scrollToSelection];
+	return YES;
+}
+
+- (void)scrollToSelection
+{
+	[self.view layoutSubtreeIfNeeded];
+	if(_bundlesTableView.selectedRow != -1)
+		[_bundlesTableView scrollRowToVisible:_bundlesTableView.selectedRow];
 }
 
 - (void)filterStringDidChange:(id)sender

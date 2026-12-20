@@ -727,7 +727,7 @@ namespace
 			Bundle* bundle = cache[identifier] ?: [[Bundle alloc] initWithIdentifier:identifier];
 			bundle.installed   = YES;
 			bundle.path        = bundlePath;
-			bundle.category    = @"VS Code";
+			bundle.category    = kBundleCategoryVSCode;
 			bundle.name        = info[@"name"];
 			bundle.contactName = info[@"contactName"];
 			bundle.summary     = info[@"description"];

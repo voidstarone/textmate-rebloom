@@ -13,6 +13,20 @@
 
 The search field finds languages by name, scope, file type, or the bundle with the parser. Space switches the selected row. Selecting a row shows more about it below the list.
 
+## Where things come from
+
+**Origin** says what a plugin is:
+
+| Origin | Link |
+|---|---|
+| TextMate bundle | **Show in Bundles**, or **Open in Bundle Editor** if it was not installed from Settings → Bundles |
+| TextMate bundle, edited by you (with changes made in the Bundle Editor) | the same |
+| TextMate bundle, added by you (only in your own bundles folder) | **Open in Bundle Editor** |
+| VS Code extension, with its publisher, name and version | **Show in Bundles** |
+| Language server: the built-in default, your own command, or the extension it is from | **Server Options** |
+
+The link opens the place where it is managed, with it selected. It is also in the context menu, and Return follows it for the selected row. For the parts of a plugin, these lead to the plugin. The tooltip of a part names its plugin, and that of a plugin its folder.
+
 ## What can be switched
 
 - **A language has one parser.** Turning one on turns off the others. Clicking the one in use turns it off, leaving the language without one. Grammar additions are not parsers, and any number can be on.
@@ -26,13 +40,14 @@ Changes apply at once, also to open files and to grammars including the language
 
 ## Defaults
 
-Until you change something, bundles work as they did without this page. If several have a parser for a language, the one in use is:
+Until you change something, bundles work as they did before there was this page. If several have a parser for a language, the one in use is:
 
 1. the one you chose
-2. one that is not off by default. VS Code extensions added while another bundle has the language have their parser and language settings off by default. If several are left, it is the one TextMate loaded last, which is what was used before there was a choice.
-3. one that is off by default, when there is no other
+2. the one that was in use so far. TextMate remembers it, so another one does not take over when it is installed, also while TextMate is not running.
+3. one that is not off by default. VS Code extensions added while another bundle has the language have their parser and language settings off by default. If several are left, it is the one TextMate loaded last, which is what was used before there was a choice.
+4. one that is off by default, when there is no other
 
-Installing another parser while TextMate runs does not replace the one in use. Uninstalling the parser you chose falls back to the rules above, and your choice applies again if you reinstall it.
+When the parser in use is uninstalled, the next one by these rules takes its place. If it is installed again, it is used again. So updating a bundle changes nothing.
 
 Language settings that are off by default are on while the parser of the same plugin is in use. Where settings or snippets of several plugins conflict, those of the plugin whose parser you chose win.
 
@@ -52,4 +67,4 @@ When the parsers of a language have different root scopes, files get that of the
 
 ## Where it is stored
 
-In TextMate's preferences, under `languageChoices`. Bundles are not changed, so choices survive updates of a bundle and can't conflict with them. The `gtm` command line tool ignores the choices.
+In TextMate's preferences: your choices under `languageChoices`, and the parsers in use that you did not choose under `languageParsersUsed`. Bundles are not changed, so choices survive updates of a bundle and can't conflict with them. The `gtm` command line tool ignores the choices.

@@ -1,5 +1,7 @@
 @class BundleGrammar;
 
+extern NSString* const kBundleCategoryVSCode; // of those made from VS Code extensions
+
 @interface Bundle : NSObject
 - (instancetype)initWithIdentifier:(NSUUID*)anIdentifier;
 
