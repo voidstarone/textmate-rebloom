@@ -254,10 +254,26 @@ void test_vscode_grammar_with_scope_in_use ()
 	CreateExtension(other);
 	VSCodeConversion* conversion = Convert(other, @{ @"source.foo": [NSSet setWithObject:NSUUID.UUID] });
 	OAK_ASSERT([conversion.disabledScopes isEqualToArray:@[ @"source.foo" ]]);
-	OAK_ASSERT_EQ(conversion.settingsCount, 0);
+	OAK_ASSERT_EQ(conversion.settingsCount, 1);
+
+	NSString* native = to_ns(other.path("Bundles/native.tmbundle"));
+	[NSFileManager.defaultManager createDirectoryAtPath:[native stringByAppendingPathComponent:@"Syntaxes"] withIntermediateDirectories:YES attributes:nil error:nil];
+	[@{ @"name": @"Native", @"uuid": NSUUID.UUID.UUIDString } writeToFile:[native stringByAppendingPathComponent:@"info.plist"] atomically:YES];
+	[@{ @"name": @"Native", @"uuid": NSUUID.UUID.UUIDString, @"scopeName": @"source.foo", @"patterns": @[ ] } writeToFile:[native stringByAppendingPathComponent:@"Syntaxes/Foo.tmLanguage"] atomically:YES];
 
 	std::string const path = other.path("Bundles");
 	WithBundles({ path }, ^{
-		OAK_ASSERT(bundles::query(bundles::kFieldGrammarScope, "source.foo", scope::wildcard, bundles::kItemTypeGrammar).empty());
+		auto const languages = bundles::languages();
+		bundles::language_t const* language = languages->with_scope("source.foo");
+		OAK_ASSERT_EQ(language->parsers.size(), 2);
+		OAK_ASSERT_EQ(language->name, "Native");
+		OAK_ASSERT_EQ(language->parser->name(), "Native");
+		OAK_ASSERT(bundles::query(bundles::kFieldSettingName, "shellVariables", "source.foo", bundles::kItemTypeSettings).empty());
+
+		auto extension = language->parsers[0]->name() == "Native" ? language->parsers[1] : language->parsers[0];
+		bundles::set_language_choices({ { "source.foo", { extension->uuid() } } });
+		OAK_ASSERT(bundles::query(bundles::kFieldGrammarScope, "source.foo", scope::wildcard, bundles::kItemTypeGrammar) == std::vector<bundles::item_ptr>{ extension });
+		OAK_ASSERT(!bundles::query(bundles::kFieldSettingName, "shellVariables", "source.foo", bundles::kItemTypeSettings).empty());
+		bundles::set_language_choices({ });
 	});
 }

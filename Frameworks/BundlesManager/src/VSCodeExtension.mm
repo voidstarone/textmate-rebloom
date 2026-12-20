@@ -2,6 +2,7 @@
 #import "VSCodeSnippet.h"
 #import "InstallVSCodeExtensions.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <bundles/bundles.h>
 #import <regexp/regexp.h>
 #import <ns/ns.h>
 #import <oak/oak.h>
@@ -159,6 +160,20 @@ static NSString* ScopeForKnownLanguage (NSString* languageId)
 	// Must not add anything to the selector it becomes a part of
 	static NSCharacterSet* const invalid = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_+"].invertedSet;
 	return languageId.length && [languageId rangeOfCharacterFromSet:invalid].location == NSNotFound ? [@"source." stringByAppendingString:languageId] : nil;
+}
+
+// The root scope of other grammars for the language, for those with another one to be
+// recognized as alternatives. Nil if there may be none with exactly this language.
+static NSString* RootScopeForLanguage (NSString* languageId)
+{
+	if([languageId isEqualToString:@"jsonc"]) // JSON, but with comments
+		return nil;
+	static NSDictionary* const scopes = @{
+		@"html":   @"text.html.basic",
+		@"php":    @"text.html.php", // ‘source.php’ is without the HTML around it
+		@"svelte": @"source.svelte",
+	};
+	return scopes[languageId] ?: [ScopeForKnownLanguage(languageId) componentsSeparatedByString:@", "].firstObject;
 }
 
 static NSArray<NSString*>* FileTypes (NSDictionary* language)
@@ -717,6 +732,16 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	}
 	return nil;
 }
+- (NSSet<NSString*>*)languagesForScope:(NSString*)scope
+{
+	NSMutableSet* res = [NSMutableSet set];
+	for(NSDictionary* grammar in Dictionaries(_contributes[@"grammars"]))
+	{
+		if([AsString(grammar[@"scopeName"]) isEqualToString:scope] && AsString(grammar[@"language"]))
+			[res addObject:grammar[@"language"]];
+	}
+	return res;
+}
 
 // A language can be listed more than once
 - (NSDictionary<NSString*, NSDictionary*>*)languages
@@ -764,7 +789,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 
 		// These come from the manifest, VS Code ignores what the grammar has
 		NSString* selector = AsString(plist[@"injectionSelector"]);
-		[plist removeObjectsForKeys:@[ @"fileTypes", @"firstLineMatch", @"injectionSelector", @"hideFromUser", @"isDelta", @"isDisabled", @"isDeleted", @"keyEquivalent", @"scope" ]];
+		[plist removeObjectsForKeys:@[ @"fileTypes", @"firstLineMatch", @"injectionSelector", @"hideFromUser", @"isDelta", @"isDisabled", @"isOffByDefault", @"isDeleted", @"languageScope", @"keyEquivalent", @"scope" ]];
 
 		plist[@"uuid"]           = [self uuidForItem:[@"grammar/" stringByAppendingString:scope]];
 		plist[@"name"]           = [self localize:Strings(language[@"aliases"]).firstObject] ?: [self localize:source[@"name"]] ?: languageId ?: scope;
@@ -776,11 +801,20 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 		if(selector.length && targets.count)
 			plist[@"injectionSelector"] = InjectionSelector(selector, targets);
 
-		NSMutableSet* otherProviders = [scopeProviders[scope] mutableCopy];
+		// Several languages with one grammar are, as far as scopes go, one
+		NSString* languageScope = languageId && [self languagesForScope:scope].count == 1 ? RootScopeForLanguage(languageId) : nil;
+		if(languageScope && !plist[@"injectionSelector"])
+			plist[@"languageScope"] = languageScope;
+
+		NSMutableSet* otherProviders = [NSMutableSet set];
+		for(NSString* name in [NSSet setWithObjects:scope, languageScope ?: scope, nil])
+			[otherProviders unionSet:scopeProviders[to_ns(bundles::canonical_language_scope(to_s(name)))] ?: [NSSet set]];
 		[otherProviders removeObject:_bundleIdentifier];
-		if(otherProviders.count)
+		if(otherProviders.count && !plist[@"injectionSelector"])
 		{
-			plist[@"isDisabled"] = @YES;
+			// Can be switched on in the settings, see bundles::languages_t
+			plist[@"isDisabled"]     = @YES;
+			plist[@"isOffByDefault"] = @YES;
 			[conversion.mutableDisabledScopes addObject:scope];
 		}
 		else
@@ -798,16 +832,28 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	return YES;
 }
 
+static NSDictionary* WithDefaultState (NSDictionary* plist, BOOL offByDefault)
+{
+	if(!offByDefault)
+		return plist;
+	NSMutableDictionary* res = [plist mutableCopy];
+	res[@"isDisabled"]     = @YES;
+	res[@"isOffByDefault"] = @YES;
+	return res;
+}
+
 - (BOOL)writeSettingsWithWriter:(VSCodeBundleWriter*)writer conversion:(VSCodeConversion*)conversion error:(NSError**)error
 {
 	NSDictionary<NSString*, NSDictionary*>* languages = self.languages;
 	for(NSString* languageId in [languages.allKeys sortedArrayUsingSelector:@selector(compare:)])
 	{
-		// Without its grammar enabled, the language is configured by the bundle that has the grammar
 		NSString* scope = [self scopeForLanguage:languageId];
 		NSString* path  = languages[languageId][@"configuration"];
-		if(!path || !scope || ![conversion.scopes containsObject:scope])
+		if(!path || !scope)
 			continue;
+
+		// While another bundle’s grammar is used, the language is configured by that bundle
+		BOOL offByDefault = [conversion.disabledScopes containsObject:scope];
 
 		NSDictionary* config = AsDictionary([self parseFile:path]);
 		if(!config)
@@ -823,7 +869,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 			continue;
 
 		NSString* name = [NSString stringWithFormat:@"Language Configuration (%@)", languageId];
-		if(![writer writeItem:@{ @"name": name, @"uuid": [self uuidForItem:[@"settings/" stringByAppendingString:languageId]], @"scope": scope, @"settings": settings } folder:@"Preferences" extension:@"tmPreferences" error:error])
+		if(![writer writeItem:WithDefaultState(@{ @"name": name, @"uuid": [self uuidForItem:[@"settings/" stringByAppendingString:languageId]], @"scope": scope, @"settings": settings }, offByDefault) folder:@"Preferences" extension:@"tmPreferences" error:error])
 			return NO;
 		conversion.settingsCount += 1;
 
@@ -840,7 +886,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 				@"scope":    [NSString stringWithFormat:@"%@ %@", scope, context],
 				@"settings": @{ @"smartTypingPairs": pairs },
 			};
-			if(![writer writeItem:plist folder:@"Preferences" extension:@"tmPreferences" error:error])
+			if(![writer writeItem:WithDefaultState(plist, offByDefault) folder:@"Preferences" extension:@"tmPreferences" error:error])
 				return NO;
 		}
 	}
@@ -957,6 +1003,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	{
 		NSMutableDictionary* plist = [NSMutableDictionary dictionaryWithDictionary:@{
 			@"name":     [@"Snippet Variable: " stringByAppendingString:variable],
+			@"hideFromUser": @YES, // belongs to the snippets
 			@"uuid":     [self uuidForItem:[@"variable/" stringByAppendingString:variable]],
 			@"settings": @{ @"shellVariables": @[ @{ @"name": variable, @"value": to_ns(vscode::derived_variable(to_s(variable))) } ] },
 		}];

@@ -6,8 +6,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger settingsCount;       // languages with comment markers, bracket pairs, etc.
 @property (nonatomic, readonly) NSUInteger snippetCount;
 @property (nonatomic, readonly) NSUInteger themeCount;
-@property (nonatomic, readonly) NSArray<NSString*>* scopes;         // of the enabled grammars
-@property (nonatomic, readonly) NSArray<NSString*>* disabledScopes; // of grammars disabled because another bundle has the scope
+@property (nonatomic, readonly) NSArray<NSString*>* scopes;         // of the grammars that are on
+@property (nonatomic, readonly) NSArray<NSString*>* disabledScopes; // of grammars that are off because another bundle has the language
 @property (nonatomic, readonly) NSArray<NSString*>* problems;       // what should have been converted, but could not be
 @property (nonatomic, readonly, getter = isEmpty) BOOL empty;
 @end
@@ -26,9 +26,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (nullable instancetype)extensionWithFolder:(NSString*)folder error:(NSError**)error;
 
-// ‘scopeProviders’ has the bundles with a grammar for a scope. When one is not
-// this extension’s bundle, the extension’s grammar for it is written disabled:
-// which of two grammars with the same scope gets used is otherwise arbitrary.
+// ‘scopeProviders’ has the bundles with a grammar for a language, by the scope from
+// bundles::canonical_language_scope(). When one is not this extension’s bundle, the
+// extension’s grammar and settings for the language are written to be off by default
+// (see bundles::languages_t), so that the bundle in use stays in use.
 - (nullable VSCodeConversion*)writeBundleToPath:(NSString*)path scopeProviders:(NSDictionary<NSString*, NSSet<NSUUID*>*>*)scopeProviders error:(NSError**)error;
 @end
 

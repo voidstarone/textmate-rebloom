@@ -29,15 +29,28 @@ NSString* const kVSCodeExtensionInstallationKey = @"installation";
 }
 @end
 
+static void AddProvider (NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* providers, std::string const& scope, NSUUID* provider)
+{
+	NSString* key = to_ns(bundles::canonical_language_scope(scope));
+	providers[key] = [providers[key] ?: [NSSet set] setByAddingObject:provider];
+}
+
+// The bundles whose grammar is or could be in use, by canonical_language_scope().
 static NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* InstalledScopeProviders ()
 {
 	NSMutableDictionary* res = [NSMutableDictionary dictionary];
-	for(auto const& item : bundles::query(bundles::kFieldAny, NULL_STR, scope::wildcard, bundles::kItemTypeGrammar))
+	bundles::languages_ptr const languages = bundles::languages();
+	for(auto const& language : languages->all())
 	{
-		NSString* scope  = to_ns(item->value_for_field(bundles::kFieldGrammarScope));
-		NSUUID* provider = [[NSUUID alloc] initWithUUIDString:to_ns(to_s(item->bundle_uuid()))];
-		if(scope && provider)
-			res[scope] = [res[scope] ?: [NSSet set] setByAddingObject:provider];
+		for(auto const& parser : language.parsers)
+		{
+			NSUUID* provider = [[NSUUID alloc] initWithUUIDString:to_ns(to_s(parser->bundle_uuid()))];
+			if(provider && bundles::is_switchable(parser))
+			{
+				for(auto const& scope : language.scopes)
+					AddProvider(res, scope, provider);
+			}
+		}
 	}
 	return res;
 }
@@ -101,7 +114,7 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 				candidate.bundlePath = [temporaryDirectory stringByAppendingPathComponent:[extension.identifier stringByAppendingPathExtension:@"tmbundle"]];
 				candidate.conversion = [extension writeBundleToPath:candidate.bundlePath scopeProviders:scopeProviders error:&error];
 				for(NSString* scope in candidate.conversion.scopes)
-					scopeProviders[scope] = [scopeProviders[scope] ?: [NSSet set] setByAddingObject:extension.bundleIdentifier];
+					AddProvider(scopeProviders, to_s(scope), extension.bundleIdentifier);
 			}
 
 			candidate.error = candidate.conversion ? nil : error;
@@ -138,12 +151,12 @@ static NSString* Describe (VSCodeInstallCandidate* candidate)
 	[lines addObject:[@"• " stringByAppendingString:parts.count ? [@"Adds " stringByAppendingString:[parts componentsJoinedByString:@", "]] : (candidate.server ? @"Adds only a language server" : @"Has nothing that TextMate can use")]];
 
 	if(candidate.server)
-		[lines addObject:[NSString stringWithFormat:@"• Language server for %@, not used unless you choose it in Settings → Language Servers: %@", [candidate.server.languageIds componentsJoinedByString:@", "], candidate.server.command]];
+		[lines addObject:[NSString stringWithFormat:@"• Language server for %@, not used unless you choose it in Settings → Languages: %@", [candidate.server.languageIds componentsJoinedByString:@", "], candidate.server.command]];
 	else if([VSCodeLanguageServer isServerBundledWithExtension:candidate.extension.identifier])
 		[lines addObject:@"• Its language server can only be used when it is installed from an unpacked folder that has the server, such as the one in ~/.vscode/extensions"];
 
 	if(conversion.disabledScopes.count)
-		[lines addObject:[NSString stringWithFormat:@"• Installed but disabled, as another bundle has a grammar for it: %@", [conversion.disabledScopes componentsJoinedByString:@", "]]];
+		[lines addObject:[NSString stringWithFormat:@"• Off, as another bundle has a grammar for it. To use this one instead, choose it in Settings → Languages: %@", [conversion.disabledScopes componentsJoinedByString:@", "]]];
 	if(candidate.extension.unsupportedContributions.count)
 		[lines addObject:[@"• Not supported: " stringByAppendingString:[candidate.extension.unsupportedContributions componentsJoinedByString:@", "]]];
 	for(NSString* problem in conversion.problems)
