@@ -1,6 +1,7 @@
 #include "editor.h"
 #include "transform.h"
 #include "indent.h"
+#include "on_enter.h"
 #include <bundles/bundles.h>
 #include <command/runner.h>
 #include <text/case.h>
@@ -583,6 +584,54 @@ namespace ng
 		_selections = selectInsertion ? res : ng::move(_buffer, res, kSelectionMoveToEndOfSelection);
 	}
 
+	// ==================
+	// = On Enter Rules =
+	// ==================
+
+	// Evaluates the rules for a caret at the end of ‘before’ on the given line.
+	static std::optional<on_enter::insertion_t> insertion_for_enter (buffer_t const& buffer, size_t line, std::string const& before, std::string const& after)
+	{
+		plist::any_t const rules = bundles::value_for_setting("onEnterRules", buffer.scope(buffer.begin(line) + before.size(), false));
+		if(rules.empty())
+			return std::nullopt;
+		return on_enter::insertion_for_rules(rules, { line ? indent::line(buffer, line-1) : "", before, after }, buffer.indent());
+	}
+
+	// Is this the indent that an “on enter” rule gave to a blank line? If so it
+	// takes precedence over the indent patterns, which may not know about it.
+	static bool is_blank_line_indented_by_rule (buffer_t const& buffer, size_t n, int actual)
+	{
+		std::string before;
+		size_t previous = n;
+		while(previous-- > 0)
+		{
+			before = indent::line(buffer, previous);
+			if(!text::is_blank(before.data(), before.data() + before.size()))
+				break;
+		}
+
+		if(previous == SIZE_T_MAX)
+			return false;
+
+		auto matches = [&](std::string const& after, bool indentOutdent){
+			auto const insertion = insertion_for_enter(buffer, previous, before, after);
+			if(!insertion || (insertion->after_caret != 0) != indentOutdent)
+				return false;
+			std::string const& str = insertion->text;
+			return indent::leading_whitespace(str.data() + 1, str.data() + std::min(str.find('\n', 1), str.size()), buffer.indent().tab_size()) == actual;
+		};
+
+		if(matches("", false))
+			return true;
+
+		// With ‘indentOutdent’ the text after the caret is now on the next line
+		if(n+1 == buffer.lines())
+			return false;
+		std::string const after = indent::line(buffer, n+1);
+		size_t const textStart  = after.find_first_not_of(" \t");
+		return textStart != std::string::npos && matches(after.substr(textStart), true);
+	}
+
 	struct indent_helper_t : ng::callback_t
 	{
 		indent_helper_t (editor_t& editor, buffer_t& buffer, indent_correction_t indentCorrections) : _disabled(indentCorrections == kIndentCorrectNever), _indent_correct(indentCorrections), _editor(editor), _buffer(buffer)
@@ -606,6 +655,8 @@ namespace ng
 			bool ignored = fsm.is_ignored(line, indent::patterns_for_line(_buffer, pos.line));
 			int actual = indent::leading_whitespace(line.data(), line.data() + line.size(), _buffer.indent().tab_size());
 			size_t desired = fsm.scan_line(line, indent::patterns_for_line(_buffer, pos.line));
+			if(ignored && actual != desired && text::is_blank(line.data(), line.data() + line.size()) && is_blank_line_indented_by_rule(_buffer, pos.line, actual))
+				return;
 			if(ignored || actual == desired)
 				_lines.emplace(pos.line, actual);
 		}
@@ -1245,15 +1296,24 @@ namespace ng
 	ng::ranges_t editor_t::insert_newline_with_indent (ng::buffer_t& buffer, ng::ranges_t const& selections, snippet_controller_t& snippets)
 	{
 		std::multimap<range_t, std::string> insertions;
+		std::multimap<range_t, size_t> afterCaret; // same order as insertions
 		for(auto const& range : dissect_columnar(buffer, selections))
 		{
 			size_t const from              = range.min().index;
 			size_t const firstLine         = buffer.convert(from).line;
 			std::string const& leftOfCaret = buffer.substr(buffer.begin(firstLine), from);
-			auto const patterns            = indent::patterns_for_line(buffer, firstLine);
 
 			size_t to                       = range.max().index;
 			size_t const lastLine           = buffer.convert(to).line;
+
+			if(auto const insertion = insertion_for_enter(buffer, firstLine, leftOfCaret, buffer.substr(to, buffer.eol(lastLine))))
+			{
+				insertions.emplace(range, insertion->text);
+				afterCaret.emplace(range, insertion->after_caret);
+				continue;
+			}
+
+			auto const patterns             = indent::patterns_for_line(buffer, firstLine);
 			std::string const& rightOfCaret = buffer.substr(to, buffer.end(lastLine));
 
 			indent::fsm_t fsm(buffer.indent().indent_size(), buffer.indent().tab_size());
@@ -1272,8 +1332,14 @@ namespace ng
 			else	existingIndent = 0;
 
 			insertions.emplace(range, existingIndent < newIndent ? "\n" + indent::create(newIndent - existingIndent, buffer.indent().tab_size(), buffer.indent().soft_tabs()) : "\n");
+			afterCaret.emplace(range, 0);
 		}
-		return ng::move(buffer, replace_helper(buffer, snippets, insertions), kSelectionMoveToEndOfSelection);
+
+		ranges_t inserted = replace_helper(buffer, snippets, insertions);
+		auto it = afterCaret.begin();
+		for(auto& range : inserted)
+			range.max().index -= (it++)->second;
+		return ng::move(buffer, inserted, kSelectionMoveToEndOfSelection);
 	}
 
 	void editor_t::move_selection (int deltaX, int deltaY)

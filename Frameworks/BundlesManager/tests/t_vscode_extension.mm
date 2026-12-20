@@ -1,6 +1,7 @@
 #import "../src/VSCodeExtension.h"
 #import <bundles/bundles.h>
 #import <bundles/load.h>
+#import <plist/ascii.h>
 #import <parse/grammar.h>
 #import <parse/parse.h>
 #import <theme/theme.h>
@@ -67,7 +68,13 @@ static void CreateExtension (test::jail_t& jail)
 		R"JSON("comments": { "lineComment": "//", "blockComment": [ "(*", "*)" ] },)JSON"
 		R"JSON("brackets": [ [ "{", "}" ], [ "(", ")" ] ],)JSON"
 		R"JSON("autoClosingPairs": [ [ "{", "}" ], { "open": "'", "close": "'", "notIn": [ "string" ] } ],)JSON"
-		R"JSON("indentationRules": { "increaseIndentPattern": "\\{$", "decreaseIndentPattern": { "pattern": "^\\s*end", "flags": "i" }, "indentNextLinePattern": "(" })JSON"
+		R"JSON("indentationRules": { "increaseIndentPattern": "\\{$", "decreaseIndentPattern": { "pattern": "^\\s*end", "flags": "i" }, "indentNextLinePattern": "(" },)JSON"
+		R"JSON("onEnterRules": [)JSON"
+		R"JSON({ "beforeText": "^\\s*///", "action": { "indent": "none", "appendText": "/// " } },)JSON"
+		R"JSON({ "beforeText": { "pattern": "^begin$", "flags": "i" }, "afterText": { "pattern": "^end[\\w-.]*" }, "previousLineText": null, "action": { "indent": "indentOutdent", "removeText": 1 } },)JSON"
+		R"JSON({ "beforeText": "x", "afterText": "(?<=a+)b", "action": { "indent": "none" } },)JSON" // not valid, and without it the rule would always apply
+		R"JSON({ "beforeText": "(", "action": { "indent": "none" } }, { "action": { "indent": "none" } }, { "beforeText": "x", "action": { "indent": "up" } }, { "beforeText": "x" }, 3)JSON"
+		R"JSON(])JSON"
 		R"JSON(})JSON");
 	jail.set_content("ext/snippets.json", 
 		R"JSON({)JSON"
@@ -111,7 +118,7 @@ void test_vscode_extension_summary ()
 	OAK_ASSERT_EQ(conversion.snippetCount, 2);
 	OAK_ASSERT_EQ(conversion.themeCount, 1);
 	OAK_ASSERT_EQ(conversion.disabledScopes.count, 0);
-	OAK_ASSERT_EQ(conversion.problems.count, 2); // the bad pattern, and the file outside of the extension
+	OAK_ASSERT_EQ(conversion.problems.count, 3); // the bad pattern, the “on enter” rules, and the file outside of the extension
 }
 
 void test_vscode_extension_is_rejected ()
@@ -175,6 +182,21 @@ void test_vscode_settings ()
 		OAK_ASSERT(regexp::search(start, "if x { // comment"));
 		OAK_ASSERT(!regexp::search(start, "if x { y }"));
 		OAK_ASSERT(regexp::search(stop, "\t}"));
+	});
+}
+
+void test_vscode_on_enter_rules ()
+{
+	test::jail_t jail;
+	CreateExtension(jail);
+	Convert(jail);
+	std::string const path = jail.path("Bundles");
+	WithBundles({ path }, ^{
+		plist::any_t const expected = plist::parse_ascii("("
+			"{ beforeText = '^\\s*///'; action = { indent = none; appendText = '/// '; }; },"
+			"{ beforeText = '(?i)^begin$'; afterText = '^end[\\w\\-.]*'; action = { indent = indentOutdent; removeText = 1; }; },"
+		")");
+		OAK_ASSERT_EQ(to_s(bundles::value_for_setting("onEnterRules", "source.foo")), to_s(expected));
 	});
 }
 

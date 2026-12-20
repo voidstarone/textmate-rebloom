@@ -9,7 +9,7 @@ Before anything is installed, a summary lists what each extension adds, and what
 | VS Code | TextMate |
 |---|---|
 | Grammars, also those injected into other grammars | Language grammars, with the file types and first line pattern of the extension's language |
-| Language configurations | Settings for comments, bracket highlighting, typing pairs, indentation and folding |
+| Language configurations | Settings for comments, bracket highlighting, typing pairs, indentation, folding, and what Return inserts (“on enter” rules) |
 | Snippets | Snippets with the same tab triggers, limited to the same languages |
 | Color themes | Themes, in **View → Theme** |
 
@@ -20,8 +20,28 @@ Such a server is not used unless you choose it in **Settings → Language Server
 Some details differ:
 
 - TextMate's regular expression library does not support look-behind of variable length. Rules using it are ignored, and the summary gives their number.
-- Semantic highlighting colors and "on enter" rules are not converted.
+- Semantic highlighting colors are not converted.
 - In snippets, variables for the date, clipboard, and the like run a shell command. Transforms on these are dropped. Code in backticks, which TextMate would run, is inserted as text as in VS Code.
+
+## "On enter" rules
+
+These rules continue a `///` comment on the next line, put the caret on an indented line of its own between two tags, and so on. They are converted to the setting `onEnterRules`, which any bundle can use. The format is that of VS Code:
+
+    { onEnterRules = (
+        { beforeText = '^\s*///'; action = { indent = 'none'; appendText = '/// '; }; },
+        { beforeText = '\($'; afterText = '^\)'; action = { indent = 'indentOutdent'; }; }
+    ); }
+
+- `beforeText` is a regular expression for the text of the line before the caret. `afterText` (the rest of the line) and `previousLineText` (the line above) are optional. The first rule for which all match is used.
+- `indent` is `none` (same indent as the current line), `indent`, `outdent`, or `indentOutdent`, which adds two lines and leaves the caret on the first, indented one.
+- `appendText` is inserted after the indent. A tab at its start is one level of indent. `removeText` is the number of characters to remove from the end of the current line's indent.
+
+When no rule matches, Return indents according to the indentation patterns, as it does without the setting. An empty list turns off the rules for a more specific scope. Bundle items with Return as their key equivalent, such as those of the Source and HTML bundles, take precedence over the rules.
+
+Differences from VS Code:
+
+- A rule with a regular expression that TextMate can't use is left out, and the summary gives their number.
+- VS Code ignores brackets in strings and comments when matching the rules, and in embedded code only looks at the text in the language of the caret. TextMate always matches the whole line.
 
 ## Languages you already have
 
