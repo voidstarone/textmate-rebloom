@@ -90,6 +90,8 @@ extern NSString* const kUserDefaultsLineNumberFontNameKey;
 // =======
 
 extern NSString* const kUserDefaultsLSPShowInlineDiagnosticsKey;
+// Parsers and bundle parts in use per language, see LanguageChoices.
+extern NSString* const kUserDefaultsLanguageChoicesKey;
 // Settings per language, see LSPLanguageRegistry.
 extern NSString* const kUserDefaultsLSPLanguagesKey;
 // Updated servers of VS Code extensions are used without asking again.

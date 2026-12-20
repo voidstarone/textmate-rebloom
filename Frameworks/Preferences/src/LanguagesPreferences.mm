@@ -1,0 +1,387 @@
+#import "LanguagesPreferences.h"
+#import "LanguageChoices.h"
+#import "LanguageList.h"
+#import "LSPLanguageRegistry.h"
+#import "LSPServerApproval.h"
+#import <OakAppKit/OakUIConstructionFunctions.h>
+
+static NSUserInterfaceItemIdentifier const kColumnName   = @"name";
+static NSUserInterfaceItemIdentifier const kColumnDetail = @"detail";
+static NSUserInterfaceItemIdentifier const kSwitchCell   = @"switch";
+static NSUserInterfaceItemIdentifier const kRadioCell    = @"radio";
+
+static NSString* const kHint = @"Select a row to learn more about it. A language has one parser and one language server: turning one on turns off the others, and clicking the one in use turns it off.";
+
+// Space switches the selected row, as elsewhere in the system.
+@interface LanguagesOutlineView : NSOutlineView
+@property (nonatomic, weak) id switchTarget;
+@property (nonatomic) SEL switchAction;
+@end
+
+@implementation LanguagesOutlineView
+- (void)keyDown:(NSEvent*)event
+{
+	if([event.charactersIgnoringModifiers isEqualToString:@" "] && self.selectedRow != -1)
+			[NSApp sendAction:_switchAction to:_switchTarget from:self];
+	else	[super keyDown:event];
+}
+@end
+
+@interface LanguagesPreferences () <NSOutlineViewDataSource, NSOutlineViewDelegate, NSSearchFieldDelegate>
+{
+	LanguageList* _list;
+	NSArray<LanguageNode*>* _languages; // those shown
+	NSTextField* _noteLabel;
+	NSButton* _serverOptionsButton;
+	BOOL _isSwitching;
+}
+@property (nonatomic, readwrite) NSOutlineView* outlineView;
+@property (nonatomic, readwrite) NSSearchField* searchField;
+@end
+
+@implementation LanguagesPreferences
+- (NSImage*)toolbarItemImage { return PreferencesToolbarImage(@"list.bullet.indent", @"Languages", nil); }
+
+- (instancetype)init
+{
+	return [self initWithLanguageList:nil];
+}
+
+- (instancetype)initWithLanguageList:(LanguageList*)list
+{
+	if(self = [super initWithNibName:nil bundle:nil])
+	{
+		_list = list; // otherwise created when shown, as it has to look at all bundle items
+		self.identifier = @"Languages";
+		self.title      = @"Languages";
+	}
+	return self;
+}
+
+- (void)dealloc
+{
+	[NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)loadView
+{
+	_list = _list ?: [[LanguageList alloc] initWithChoices:LanguageChoices.sharedInstance serverRegistry:LSPLanguageRegistry.sharedInstance];
+
+	_searchField = [[NSSearchField alloc] initWithFrame:NSZeroRect];
+	_searchField.placeholderString     = @"Language, scope, file type or bundle";
+	_searchField.sendsSearchStringImmediately = YES;
+	_searchField.target                = self;
+	_searchField.action                = @selector(search:);
+	_searchField.accessibilityLabel    = @"Search languages";
+
+	LanguagesOutlineView* outlineView = [[LanguagesOutlineView alloc] initWithFrame:NSZeroRect];
+	outlineView.switchTarget = self;
+	outlineView.switchAction = @selector(switchSelectedNode:);
+	_outlineView = outlineView;
+
+	NSTableColumn* nameColumn = [[NSTableColumn alloc] initWithIdentifier:kColumnName];
+	nameColumn.title = @"Language";
+	nameColumn.width = 330;
+	NSTableColumn* detailColumn = [[NSTableColumn alloc] initWithIdentifier:kColumnDetail];
+	detailColumn.title = @"Details";
+	detailColumn.width = 220;
+	for(NSTableColumn* column in @[ nameColumn, detailColumn ])
+	{
+		column.editable = NO;
+		[_outlineView addTableColumn:column];
+	}
+	_outlineView.outlineTableColumn              = nameColumn;
+	_outlineView.allowsColumnReordering          = NO;
+	_outlineView.usesAlternatingRowBackgroundColors = YES;
+	_outlineView.columnAutoresizingStyle         = NSTableViewUniformColumnAutoresizingStyle;
+	_outlineView.rowSizeStyle                    = NSTableViewRowSizeStyleCustom;
+	_outlineView.rowHeight                       = 20;
+	_outlineView.accessibilityLabel              = @"Languages";
+	_outlineView.delegate                        = self;
+	_outlineView.dataSource                      = self;
+
+	NSScrollView* scrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+	scrollView.hasVerticalScroller = YES;
+	scrollView.autohidesScrollers  = YES;
+	scrollView.borderType          = NSBezelBorder;
+	scrollView.documentView        = _outlineView;
+
+	_noteLabel = [NSTextField wrappingLabelWithString:kHint];
+	_noteLabel.font      = [NSFont systemFontOfSize:NSFont.smallSystemFontSize];
+	_noteLabel.textColor = NSColor.secondaryLabelColor;
+	[_noteLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	_serverOptionsButton = OakCreateButton(@"Server Options…");
+	_serverOptionsButton.target  = self;
+	_serverOptionsButton.action  = @selector(showServerOptions:);
+	_serverOptionsButton.toolTip = @"Show the command and options of the selected language’s server.";
+	[_serverOptionsButton setContentHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+
+	NSDictionary* views = @{
+		@"search":    _searchField,
+		@"languages": scrollView,
+		@"note":      _noteLabel,
+		@"server":    _serverOptionsButton,
+	};
+	NSView* view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 622, 600)];
+	OakAddAutoLayoutViewsToSuperview(views.allValues, view);
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[search]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[languages(>=50)]-|" options:0 metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"H:|-[note]-12-[server]-|" options:NSLayoutFormatAlignAllTop metrics:nil views:views]];
+	[view addConstraints:[NSLayoutConstraint constraintsWithVisualFormat:@"V:|-[search]-8-[languages(>=50)]-10-[note(==58)]-|" options:0 metrics:nil views:views]];
+	self.view = view;
+
+	_languages = _list.languages;
+	[_outlineView reloadData];
+	[self updateSelection];
+
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsDidChange:) name:LanguageChoicesDidChangeNotification object:nil];
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsDidChange:) name:LSPLanguageSettingsDidChangeNotification object:nil];
+}
+
+- (LanguageNode*)selectedNode
+{
+	NSInteger row = _outlineView.selectedRow;
+	return row == -1 ? nil : [_outlineView itemAtRow:row];
+}
+
+// Several follow each other, and none matters while the page is being changed
+- (void)settingsDidChange:(NSNotification*)notification
+{
+	if(_isSwitching)
+		return;
+	[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(reload) object:nil];
+	[self performSelector:@selector(reload) withObject:nil afterDelay:0];
+}
+
+- (void)reload
+{
+	[_list reload];
+	[self showLanguages];
+}
+
+// The nodes are new ones, so find those expanded and selected again
+- (void)showLanguages
+{
+	NSMutableSet<NSString*>* expanded = [NSMutableSet set];
+	for(NSInteger row = 0; row < _outlineView.numberOfRows; ++row)
+	{
+		LanguageNode* node = [_outlineView itemAtRow:row];
+		if([_outlineView isItemExpanded:node])
+			[expanded addObject:node.identifier];
+	}
+	NSString* selected = self.selectedNode.identifier;
+
+	_languages = [_list languagesMatching:_searchField.stringValue];
+	[_outlineView reloadData];
+	for(NSInteger row = 0; row < _outlineView.numberOfRows; ++row) // grows while expanding
+	{
+		LanguageNode* node = [_outlineView itemAtRow:row];
+		if([expanded containsObject:node.identifier])
+			[_outlineView expandItem:node];
+	}
+
+	NSInteger selectedRow = -1;
+	for(NSInteger row = 0; selected && row < _outlineView.numberOfRows; ++row)
+	{
+		if([[[_outlineView itemAtRow:row] identifier] isEqualToString:selected])
+			selectedRow = row;
+	}
+	[_outlineView selectRowIndexes:selectedRow == -1 ? [NSIndexSet indexSet] : [NSIndexSet indexSetWithIndex:selectedRow] byExtendingSelection:NO];
+	[self updateSelection];
+}
+
+- (void)updateSelection
+{
+	LanguageNode* node = self.selectedNode;
+	_noteLabel.stringValue       = node.note ?: kHint;
+	_serverOptionsButton.enabled = node.serverLanguageIdentifier != nil;
+}
+
+// ===========
+// = Actions =
+// ===========
+
+- (IBAction)search:(id)sender
+{
+	[self showLanguages];
+	if(_searchField.stringValue.length && _languages.count == 1)
+		[_outlineView expandItem:_languages.firstObject];
+}
+
+- (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)command
+{
+	if(command != @selector(moveDown:) || !_outlineView.numberOfRows)
+		return NO;
+	if(_outlineView.selectedRow == -1)
+		[_outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:0] byExtendingSelection:NO];
+	return [self.view.window makeFirstResponder:_outlineView];
+}
+
+- (IBAction)showServerOptions:(id)sender
+{
+	NSString* identifier = self.selectedNode.serverLanguageIdentifier;
+	if(identifier && _showServerOptions)
+		_showServerOptions(identifier);
+}
+
+- (IBAction)switchSelectedNode:(id)sender
+{
+	LanguageNode* node = self.selectedNode;
+	if(node.kind == LanguageNodeKindLanguage)
+	{
+		if([_outlineView isItemExpanded:node])
+				[_outlineView collapseItem:node];
+		else	[_outlineView expandItem:node];
+	}
+	else
+	{
+		[self switchNode:node];
+	}
+}
+
+- (IBAction)takeStateFrom:(id)sender
+{
+	NSInteger row = [_outlineView rowForView:sender];
+	if(row == -1)
+		return;
+	LanguageNode* node = [_outlineView itemAtRow:row];
+	[_outlineView selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
+	[self switchNode:node];
+}
+
+// What is partly on gets turned on
+- (void)switchNode:(LanguageNode*)node
+{
+	if(!node.isSwitchable)
+		return NSBeep();
+
+	BOOL const flag = node.state != NSControlStateValueOn;
+	if(flag && node.serverToApprove)
+	{
+		[self showLanguages]; // the button shows the new state already
+		NSString* name = [LSPLanguageRegistry.sharedInstance languageWithIdentifier:node.serverLanguageIdentifier].name;
+		LSPAskToUseServer(node.serverToApprove, name, self.view.window, ^(BOOL approved){
+			if(!approved)
+				return;
+			[self change:^{ [self->_list approveServerOfNode:node]; }];
+		});
+		return;
+	}
+	[self change:^{ [self->_list setOn:flag forNode:node]; }];
+}
+
+- (void)change:(void(^)())block
+{
+	_isSwitching = YES;
+	block();
+	_isSwitching = NO;
+	[self showLanguages];
+}
+
+// ================
+// = Outline View =
+// ================
+
+- (NSArray<LanguageNode*>*)childrenOfItem:(LanguageNode*)node
+{
+	return node ? node.children : _languages;
+}
+
+- (NSInteger)outlineView:(NSOutlineView*)outlineView numberOfChildrenOfItem:(id)item
+{
+	return [self childrenOfItem:item].count;
+}
+
+- (id)outlineView:(NSOutlineView*)outlineView child:(NSInteger)index ofItem:(id)item
+{
+	return [self childrenOfItem:item][index];
+}
+
+- (BOOL)outlineView:(NSOutlineView*)outlineView isItemExpandable:(LanguageNode*)node
+{
+	// Without asking languages for their plugins, which is slow for all of them
+	return node.kind == LanguageNodeKindLanguage || node.children.count;
+}
+
+- (NSString*)outlineView:(NSOutlineView*)outlineView typeSelectStringForTableColumn:(NSTableColumn*)column item:(LanguageNode*)node
+{
+	return [column.identifier isEqualToString:kColumnName] ? node.title : nil;
+}
+
+- (NSTableCellView*)textCellWithIdentifier:(NSUserInterfaceItemIdentifier)identifier
+{
+	NSTableCellView* cell = [_outlineView makeViewWithIdentifier:identifier owner:self];
+	if(cell)
+		return cell;
+
+	cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+	cell.identifier = identifier;
+	NSTextField* label = [NSTextField labelWithString:@""];
+	label.lineBreakMode = NSLineBreakByTruncatingTail;
+	cell.textField = label;
+	OakAddAutoLayoutViewsToSuperview(@[ label ], cell);
+	[NSLayoutConstraint activateConstraints:@[
+		[label.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:2],
+		[label.trailingAnchor constraintLessThanOrEqualToAnchor:cell.trailingAnchor constant:-2],
+		[label.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+	]];
+	return cell;
+}
+
+- (NSTableCellView*)buttonCellForNode:(LanguageNode*)node
+{
+	NSUserInterfaceItemIdentifier identifier = node.isExclusive ? kRadioCell : kSwitchCell;
+	NSTableCellView* cell = [_outlineView makeViewWithIdentifier:identifier owner:self];
+	if(!cell)
+	{
+		cell = [[NSTableCellView alloc] initWithFrame:NSZeroRect];
+		cell.identifier = identifier;
+		NSButton* button = node.isExclusive ? [NSButton radioButtonWithTitle:@"" target:self action:@selector(takeStateFrom:)] : [NSButton checkboxWithTitle:@"" target:self action:@selector(takeStateFrom:)];
+		button.lineBreakMode   = NSLineBreakByTruncatingTail;
+		button.refusesFirstResponder = YES; // the outline view has the keyboard focus
+		[button setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+		OakAddAutoLayoutViewsToSuperview(@[ button ], cell);
+		[NSLayoutConstraint activateConstraints:@[
+			[button.leadingAnchor constraintEqualToAnchor:cell.leadingAnchor constant:2],
+			[button.trailingAnchor constraintLessThanOrEqualToAnchor:cell.trailingAnchor constant:-2],
+			[button.centerYAnchor constraintEqualToAnchor:cell.centerYAnchor],
+		]];
+	}
+
+	NSButton* button = cell.subviews.firstObject;
+	button.title             = node.title;
+	button.allowsMixedState  = node.state == NSControlStateValueMixed;
+	button.state             = node.state;
+	button.enabled           = node.isSwitchable;
+	button.accessibilityHelp = node.note ?: node.detail;
+	return cell;
+}
+
+- (NSView*)outlineView:(NSOutlineView*)outlineView viewForTableColumn:(NSTableColumn*)column item:(LanguageNode*)node
+{
+	NSTableCellView* cell;
+	if([column.identifier isEqualToString:kColumnDetail])
+	{
+		cell = [self textCellWithIdentifier:kColumnDetail];
+		cell.textField.stringValue = node.detail ?: @"";
+		cell.textField.textColor   = NSColor.secondaryLabelColor;
+	}
+	else if(node.kind == LanguageNodeKindLanguage)
+	{
+		cell = [self textCellWithIdentifier:kColumnName];
+		cell.textField.stringValue = node.title;
+	}
+	else
+	{
+		cell = [self buttonCellForNode:node];
+	}
+	cell.toolTip = node.note;
+	return cell;
+}
+
+- (void)outlineViewSelectionDidChange:(NSNotification*)notification
+{
+	[self updateSelection];
+}
+@end

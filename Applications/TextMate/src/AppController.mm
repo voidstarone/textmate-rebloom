@@ -25,6 +25,7 @@
 #import <MenuBuilder/MBMenuDelegate.h>
 #import <Preferences/Keys.h>
 #import <Preferences/LSPLanguageRegistry.h>
+#import <Preferences/LanguageChoices.h>
 #import "ContextualBundleMenus.h"
 #import <Preferences/Preferences.h>
 #import <Preferences/TerminalPreferences.h>
@@ -602,6 +603,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 			os_log_error(OS_LOG_DEFAULT, "No ‘DefaultBundles.tbz’ in TextMate.app");
 		}
 	}
+	[LanguageChoices.sharedInstance activate];
 	[BundlesManager.sharedInstance loadBundlesIndex];
 	// Before documents are opened, as it decides about their language server.
 	[LSPLanguageRegistry.sharedInstance bind:@"installedExtensions" toObject:BundlesManager.sharedInstance withKeyPath:@"installedVSCodeExtensions" options:nil];

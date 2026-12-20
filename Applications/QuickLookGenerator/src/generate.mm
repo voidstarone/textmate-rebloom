@@ -41,6 +41,10 @@ static void initialize (CFBundleRef generatorBundle)
 
 		auto index = create_bundle_index(paths, cache);
 		bundles::set_index(index.first, index.second);
+
+		// The parsers chosen in TextMate’s settings
+		if(NSDictionary* choices = [[[NSUserDefaults alloc] initWithSuiteName:@TEXTMATE_BUNDLE_IDENTIFIER] dictionaryForKey:@"languageChoices"])
+			bundles::set_language_choices(bundles::language_choices_from_plist(plist::convert((__bridge CFPropertyListRef)choices)));
 	});
 }
 

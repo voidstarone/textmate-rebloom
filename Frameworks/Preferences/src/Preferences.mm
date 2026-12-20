@@ -7,6 +7,7 @@
 #import "TerminalPanelPreferences.h"
 #import "FormattersPreferences.h"
 #import "LanguageServersPreferences.h"
+#import "LanguagesPreferences.h"
 #import "AdvancedPreferences.h"
 #import "Keys.h"
 #import <OakAppKit/OakTransitionViewController.h>
@@ -97,13 +98,22 @@ static NSString* const kMASPreferencesSelectedViewKey = @"MASPreferences Selecte
 	{
 		_preferencesViewController = contentViewController;
 
+		LanguageServersPreferences* languageServers = [[LanguageServersPreferences alloc] init];
+		LanguagesPreferences* languages             = [[LanguagesPreferences alloc] init];
+		__weak Preferences* weakSelf = self;
+		languages.showServerOptions = ^(NSString* language){
+			[languageServers selectLanguage:language];
+			[weakSelf showWindowWithPaneIdentifier:languageServers.identifier];
+		};
+
 		NSArray<NSViewController <PreferencesPaneProtocol>*>* viewControllers = @[
 			[[FilesPreferences alloc] init],
 			[[ProjectsPreferences alloc] init],
 			[[BundlesPreferences alloc] init],
 			[[VariablesPreferences alloc] init],
 			[[FormattersPreferences alloc] init],
-			[[LanguageServersPreferences alloc] init],
+			languages,
+			languageServers,
 			[[TerminalPanelPreferences alloc] init],
 			[[TerminalPreferences alloc] init],
 			[[AdvancedPreferences alloc] init]
