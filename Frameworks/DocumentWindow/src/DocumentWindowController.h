@@ -59,6 +59,7 @@ extern NSNotificationName const DocumentWindowControllerScopeContextDidChangeNot
 - (NSPoint)positionForWindowUnderCaret;
 - (void)performBundleItem:(bundles::item_ptr)anItem;
 - (IBAction)toggleHTMLOutput:(id)sender;
+- (IBAction)toggleSplitEditor:(id)sender;
 
 - (IBAction)moveFocus:(id)sender;
 

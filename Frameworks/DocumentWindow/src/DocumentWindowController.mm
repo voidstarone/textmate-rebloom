@@ -13,6 +13,7 @@
 #import <lsp/LSPManager.h>
 #import "DocumentWindowController.h"
 #import "ProjectLayoutView.h"
+#import "EditorSplitView.h"
 #import "WorktreeProject.h"
 #import "TerminalPanelViewController.h"
 #import "TerminalEnvironment.h"
@@ -106,6 +107,8 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 
 	scm::info_ptr                          _documentSCMInfo;
 	std::map<std::string, std::string>     _documentSCMVariables;
+	BOOL                                   _isActivatingPane; // the pane already shows the new selectedDocument
+
 	std::vector<std::string>               _documentScopeAttributes; // attr.os-version, attr.untitled / attr.rev-path + kSettingsScopeAttributesKey
 }
 @property (nonatomic) NSTitlebarAccessoryViewController* titlebarViewController;
@@ -121,8 +124,9 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 @property (nonatomic) EditorContextChanges* editorChanges;
 @property (nonatomic) EditorLanguageIntelligence* languageIntelligence;
 @property (nonatomic) OakTabBarView*              tabBarView;
-@property (nonatomic) OakDocumentView*            documentView;
-@property (nonatomic) OakTextView*                textView;
+@property (nonatomic) EditorSplitView*            editorSplitView;
+@property (nonatomic) OakDocumentView*            documentView; // the active pane, the one selectedDocument is shown in
+@property (nonatomic) OakTextView*                textView;     // documentView.textView
 @property (nonatomic) FileBrowserViewController*  fileBrowser;
 
 @property (nonatomic) BOOL                        disableFileBrowserWindowResize;
@@ -548,12 +552,12 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		self.tabBarView.dataSource = self;
 		self.tabBarView.delegate   = self;
 
-		self.documentView = [[OakDocumentView alloc] init];
+		self.documentView = [self newPane];
 		self.textView = self.documentView.textView;
-		self.textView.delegate = self;
+		self.editorSplitView = [[EditorSplitView alloc] initWithPane:self.documentView];
 
 		self.layoutView = [[ProjectLayoutView alloc] initWithFrame:NSZeroRect];
-		self.layoutView.documentView = self.documentView;
+		self.layoutView.documentView = self.editorSplitView;
 
 		NSUInteger windowStyle = (NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable|NSWindowStyleMaskMiniaturizable);
 		self.window = [[NSWindow alloc] initWithContentRect:[NSWindow contentRectForFrameRect:[self frameRectForNewWindow] styleMask:windowStyle] styleMask:windowStyle backing:NSBackingStoreBuffered defer:NO];
@@ -676,7 +680,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.window.delegate        = nil;
 	self.tabBarView.dataSource  = nil;
 	self.tabBarView.delegate    = nil;
-	self.textView.delegate      = nil;
+	for(OakDocumentView* pane in self.editorSplitView.panes)
+		pane.textView.delegate = nil;
 
 	// When option-clicking to close all windows then
 	// messages are sent to our window after windowWillClose:
@@ -817,7 +822,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	self.htmlOutputInWindow = [[NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsHTMLOutputPlacementKey] isEqualToString:@"window"];
 	self.disableFileBrowserWindowResize = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableFileBrowserWindowResizeKey];
 	self.autoRevealFile = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsAutoRevealFileKey];
-	self.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
+	for(OakDocumentView* pane in self.editorSplitView.panes)
+		pane.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
 
 	// One edge for every window (Settings → Terminal Panel); ignored when unchanged or invalid.
 	self.terminalPanelController.panelPosition = [NSUserDefaults.standardUserDefaults stringForKey:kUserDefaultsTerminalPanelPlacementKey];
@@ -836,7 +842,10 @@ static NSDictionary* ContextDocument(OakDocument* document)
 - (void)applicationDidBecomeActiveNotification:(NSNotification*)aNotification
 {
 	if(_documents.count)
-		[self.textView performSelector:@selector(applicationDidBecomeActiveNotification:) withObject:aNotification];
+	{
+		for(OakDocumentView* pane in self.editorSplitView.panes)
+			[pane.textView performSelector:@selector(applicationDidBecomeActiveNotification:) withObject:aNotification];
+	}
 }
 
 - (void)applicationDidResignActiveNotification:(NSNotification*)aNotification
@@ -862,7 +871,10 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 	[self saveDocumentsUsingEnumerator:[documentsToSave objectEnumerator] completionHandler:^(OakDocumentIOResult result){
 		if(_documents.count)
-			[self.textView performSelector:@selector(applicationDidResignActiveNotification:) withObject:aNotification];
+		{
+			for(OakDocumentView* pane in self.editorSplitView.panes)
+				[pane.textView performSelector:@selector(applicationDidResignActiveNotification:) withObject:aNotification];
+		}
 		IsSaving = NO;
 	}];
 }
@@ -1527,7 +1539,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			for(auto const& pair : ranked)
 			{
 				OakDocument* doc = _documents[pair.second];
-				if(!doc.isDocumentEdited && ![self isDocumentSticky:doc] && doc.isOnDisk && ![newUUIDs containsObject:doc.identifier])
+				if(!doc.isDocumentEdited && ![self isDocumentSticky:doc] && doc.isOnDisk && ![newUUIDs containsObject:doc.identifier] && ![[self.editorSplitView paneBesides:self.documentView].document isEqual:doc])
 					[indexSet addIndex:pair.second];
 				if([indexSet count] == excessTabs)
 					break;
@@ -1536,6 +1548,105 @@ static NSDictionary* ContextDocument(OakDocument* document)
 			[self closeTabsAtIndexes:indexSet askToSaveChanges:NO createDocumentIfEmpty:NO activate:activateFlag];
 		}
 	}
+}
+
+// ================
+// = Editor Panes =
+// ================
+
+- (OakDocumentView*)newPane
+{
+	OakDocumentView* pane = [[OakDocumentView alloc] init];
+	pane.hideStatusBar     = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
+	pane.textView.delegate = self;
+	return pane;
+}
+
+- (OakDocumentView*)addPane
+{
+	OakDocumentView* pane = [self newPane];
+	[self.editorSplitView addPane:pane];
+	return pane;
+}
+
+- (void)closePane:(OakDocumentView*)pane
+{
+	ASSERT(pane != self.documentView);
+
+	NSResponder* firstResponder = self.window.firstResponder;
+	if([firstResponder isKindOfClass:[NSView class]] && [(NSView*)firstResponder isDescendantOf:pane])
+		[self makeTextViewFirstResponder:self];
+
+	pane.textView.delegate = nil;
+	[self.editorSplitView removePane:pane];
+	pane.document = nil;
+}
+
+// Saving, the window title, the selected tab, etc. follow the active pane.
+- (void)activatePane:(OakDocumentView*)pane
+{
+	if(!pane || pane == self.documentView)
+		return;
+
+	// A new pane has only a placeholder document until one is opened in it.
+	NSUInteger const tabIndex = [_documents indexOfObject:pane.document];
+	if(tabIndex != NSNotFound)
+	{
+		_isActivatingPane = YES;
+		self.selectedDocument = pane.document;
+		_isActivatingPane = NO;
+	}
+
+	self.documentView = pane;
+	self.textView     = pane.textView;
+
+	if(tabIndex != NSNotFound)
+		self.selectedTabIndex = tabIndex;
+}
+
+- (void)textViewDidBecomeFirstResponder:(OakTextView*)textView
+{
+	[self activatePane:[self.editorSplitView paneForTextView:textView]];
+}
+
+- (BOOL)textViewIsActivePane:(OakTextView*)textView
+{
+	return !self.textView || textView == self.textView;
+}
+
+- (void)textView:(OakTextView*)textView showDocumentInOtherPane:(OakDocument*)document andSelect:(NSString*)selection
+{
+	[document loadModalForWindow:self.window completionHandler:^(OakDocumentIOResult result, NSString* errorMessage, oak::uuid_t const& filterUUID){
+		if(result != OakDocumentIOResultSuccess)
+		{
+			if(filterUUID)
+				show_command_error(to_s(errorMessage), filterUUID);
+			else if(result == OakDocumentIOResultFailure)
+				NSBeep();
+			return;
+		}
+
+		// The pane may have closed while the document was loading.
+		if(OakDocumentView* sourcePane = [self.editorSplitView paneForTextView:textView])
+		{
+			[self activatePane:[self.editorSplitView paneBesides:sourcePane] ?: [self addPane]];
+
+			document.selection = selection;
+			if([_documents containsObject:document])
+					self.selectedTabIndex = [_documents indexOfObject:document];
+			else	[self insertDocuments:@[ document ] atIndex:_selectedTabIndex + 1 selecting:document andClosing:nil];
+			[self openAndSelectDocument:document activate:YES];
+		}
+		[document close];
+	}];
+}
+
+- (IBAction)toggleSplitEditor:(id)sender
+{
+	if(OakDocumentView* otherPane = [self.editorSplitView paneBesides:self.documentView])
+		[self closePane:otherPane];
+	else if(self.selectedDocument)
+		[self textView:self.textView showDocumentInOtherPane:self.selectedDocument andSelect:self.textView.selectionString];
 }
 
 // ================
@@ -2162,6 +2273,12 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		[document close];
 
 	_documents = newDocuments;
+
+	// Closing the tab of the document in the other pane closes that pane.
+	OakDocumentView* otherPane = [self.editorSplitView paneBesides:self.documentView];
+	if(otherPane && ![_documents containsObject:otherPane.document])
+		[self closePane:otherPane];
+
 	if(_documents.count)
 	{
 		[self.tabBarView reloadData];
@@ -2181,7 +2298,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	ASSERT(!newDocument || newDocument.isLoaded);
 	if([_selectedDocument isEqual:newDocument])
 	{
-		self.documentView.document = _selectedDocument;
+		if(!_isActivatingPane)
+			self.documentView.document = _selectedDocument;
 		return;
 	}
 
@@ -2207,7 +2325,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 
 		self.projectPath = projectPath;
 
-		self.documentView.document = _selectedDocument;
+		if(!_isActivatingPane)
+			self.documentView.document = _selectedDocument;
 		[[self class] scheduleSessionBackup:self];
 	}
 	else
@@ -3011,6 +3130,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	}
 	else if([menuItem action] == @selector(toggleFileBrowser:))
 		[menuItem setTitle:self.fileBrowserVisible ? @"Hide File Browser" : @"Show File Browser"];
+	else if([menuItem action] == @selector(toggleSplitEditor:))
+		[menuItem setTitle:self.editorSplitView.panes.count > 1 ? @"Hide Split Editor" : @"Show Split Editor"];
 	else if([menuItem action] == @selector(toggleHTMLOutput:))
 	{
 		BOOL isVisibleAndKey = self.htmlOutputVisible && (!self.htmlOutputInWindow || self.htmlOutputWindowController.window.isKeyWindow);

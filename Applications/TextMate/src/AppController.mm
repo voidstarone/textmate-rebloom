@@ -248,6 +248,7 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 					{ @"Show Terminal Panel", @selector(toggleTerminalPanel:), @"`", .modifierFlags = NSEventModifierFlagControl },
 				} },
 				{ @"Show HTML Output",       @selector(toggleHTMLOutput:),     @"h", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl },
+				{ @"Show Split Editor",      @selector(toggleSplitEditor:)     },
 				{ @"Show Line Numbers",      @selector(toggleLineNumbers:),    @"l", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
 				{ /* -------- */ },
 				{ @"Show Invisibles",        @selector(toggleShowInvisibles:), @"i", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },

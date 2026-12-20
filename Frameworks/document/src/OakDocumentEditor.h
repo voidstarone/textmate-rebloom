@@ -20,6 +20,7 @@ namespace ng
 @property (nonatomic) NSFont* font;
 @property (nonatomic) CGFloat fontScaleFactor;
 
+- (void)activate; // the user works in this one of the document’s editors
 - (BOOL)beginChangeGrouping;
 - (BOOL)endChangeGrouping;
 

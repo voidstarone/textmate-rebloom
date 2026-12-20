@@ -16,6 +16,9 @@ extern NSString* const LSPServerStatusDidChangeNotification;
 - (void)flushPendingChangesForDocument:(OakDocument*)document;
 - (void)requestCompletionsForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character prefix:(NSString*)prefix completion:(void(^)(NSArray<NSDictionary*>*))callback;
 - (void)requestDefinitionForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
+// Definitions, then implementations, each place once. Implementations that take
+// much longer than the definitions are left out.
+- (void)requestDefinitionsAndImplementationsForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>* definitions, NSArray<NSDictionary*>* implementations))callback;
 - (int)requestHoverForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSDictionary*))callback;
 - (void)cancelRequest:(int)requestId forDocument:(OakDocument*)document;
 - (void)requestReferencesForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;

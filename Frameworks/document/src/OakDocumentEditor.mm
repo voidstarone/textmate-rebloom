@@ -13,6 +13,7 @@ static int32_t const NSWrapColumnWindowWidth = 0;
 @interface OakDocumentEditor ()
 {
 	NSInteger _changeGroupLevel;
+	BOOL _isEditing; // YES while our own editor changes the buffer outside a change group
 	std::unique_ptr<ng::editor_t> _editor;
 	std::unique_ptr<ng::layout_t> _layout;
 	std::unique_ptr<ng::callback_t> _buffer_callback;
@@ -75,7 +76,7 @@ static int32_t const NSWrapColumnWindowWidth = 0;
 
 			void did_replace (size_t from, size_t to, char const* buf, size_t len)
 			{
-				[_self didChangeBuffer];
+				[_self didReplaceFrom:from to:to length:len];
 			}
 
 		private:
@@ -102,15 +103,43 @@ static int32_t const NSWrapColumnWindowWidth = 0;
 	[_document unregisterDocumentEditor:self];
 }
 
-- (void)didChangeBuffer
+- (void)didReplaceFrom:(size_t)from to:(size_t)to length:(size_t)len
 {
-	if(_changeGroupLevel == 0)
-		_editor->sanitize_selection();
+	if(_changeGroupLevel != 0)
+		return;
+
+	// Edited in another pane: keep our carets at the same text.
+	if(!_isEditing && _document.documentEditors.count > 1)
+	{
+		auto const moved = [from, to, len](ng::index_t const& index) -> ng::index_t {
+			if(index.index <= from)
+				return index;
+			if(index.index < to)
+				return ng::index_t(from + std::min(index.index - from, len));
+			return ng::index_t(index.index - (to - from) + len, index.carry);
+		};
+
+		ng::ranges_t selection;
+		for(auto const& range : _editor->ranges())
+		{
+			ng::range_t newRange = range;
+			newRange.first = moved(range.first);
+			newRange.last  = moved(range.last);
+			selection.push_back(newRange);
+		}
+		_editor->set_selections(selection);
+	}
+	_editor->sanitize_selection();
 }
 
 - (ng::buffer_t&)buffer { return [_document buffer]; }
 - (ng::editor_t&)editor { return *_editor; }
 - (ng::layout_t&)layout { return *_layout; }
+
+- (void)activate
+{
+	[_document activateDocumentEditor:self];
+}
 
 - (BOOL)beginChangeGrouping
 {
@@ -173,12 +202,17 @@ static int32_t const NSWrapColumnWindowWidth = 0;
 - (void)performReplacements:(std::multimap<std::pair<size_t, size_t>, std::string> const&)someReplacements
 {
 	[_document beginUndoGrouping];
+	BOOL const wasEditing = std::exchange(_isEditing, YES);
 	_editor->perform_replacements(someReplacements);
+	_isEditing = wasEditing;
 	[_document endUndoGrouping];
 }
 
 - (BOOL)handleOutput:(std::string const&)string placement:(output::type)place format:(output_format::type)format caret:(output_caret::type)caret inputRanges:(ng::ranges_t const&)ranges environment:(std::map<std::string, std::string> const&)environment
 {
-	return _editor->handle_result(string, place, format, caret, ranges, environment);
+	BOOL const wasEditing = std::exchange(_isEditing, YES);
+	BOOL const res = _editor->handle_result(string, place, format, caret, ranges, environment);
+	_isEditing = wasEditing;
+	return res;
 }
 @end

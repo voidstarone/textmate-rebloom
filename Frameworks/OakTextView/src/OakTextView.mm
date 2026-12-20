@@ -505,6 +505,8 @@ static NSView* find_gutter_view (NSView* view)
 		[self didChangeValueForKey:@"themeUUID"];
 
 		documentView = std::make_shared<document_view_t>(_document, _themeUUID, to_s(self.scopeAttributes), self.scrollPastEnd, fontScaleFactor);
+		if([self isActivePane])
+			documentView->activate();
 		documentView->set_command_runner([self](bundle_command_t const& cmd, ng::buffer_api_t const& buffer, ng::ranges_t const& selection, std::map<std::string, std::string> const& variables){
 			[self executeBundleCommand:cmd buffer:buffer selection:selection variables:variables];
 		});
@@ -722,6 +724,9 @@ static size_t const kSCMDiffGutterMaxBytes = 2 * 1024 * 1024;
 
 - (void)documentWillSave:(NSNotification*)aNotification
 {
+	if(![self isActivePane])
+		return [self updateDocumentMetadata];
+
 	for(auto const& item : bundles::query(bundles::kFieldSemanticClass, "callback.document.will-save", [self scopeContext], bundles::kItemTypeMost, oak::uuid_t(), false))
 		[self performBundleItem:item];
 
@@ -732,6 +737,8 @@ static size_t const kSCMDiffGutterMaxBytes = 2 * 1024 * 1024;
 - (void)documentDidSave:(NSNotification*)aNotification
 {
 	[self scheduleScmDiffGutterUpdate];
+	if(![self isActivePane])
+		return;
 
 	for(auto const& item : bundles::query(bundles::kFieldSemanticClass, "callback.document.did-save", [self scopeContext], bundles::kItemTypeMost, oak::uuid_t(), false))
 	{
@@ -4099,36 +4106,7 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 		{
 			[self clearDefinitionHighlight];
 
-			size_t clickIndex = index.index;
-			lsp_position_t pos = lspPosition(*documentView, clickIndex);
-
-			OakDocument* doc = self.document;
-			[[LSPManager sharedManager] flushPendingChangesForDocument:doc];
-			[[LSPManager sharedManager] requestDefinitionForDocument:doc
-				line:pos.line
-				character:pos.character
-				completion:^(NSArray<NSDictionary*>* locations) {
-					if(locations.count == 0)
-					{
-						NSLog(@"[LSP] Cmd+Click: no definition found");
-						return;
-					}
-
-					NSDictionary* loc = [self bestDefinitionLocation:locations currentURI:nil];
-
-					NSString* uri = loc[@"uri"];
-					NSUInteger line = [loc[@"line"] unsignedIntegerValue];
-					NSUInteger character = [loc[@"character"] unsignedIntegerValue];
-
-					NSURL* url = [NSURL URLWithString:uri];
-					NSString* filePath = url.path;
-					if(!filePath)
-						return;
-
-					OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
-					text::range_t selection(lspPositionInFile(filePath, line, character));
-					[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
-				}];
+			[self goToDefinitionAtIndex:index.index inOtherPane:NO];
 			return;
 		}
 
@@ -4303,6 +4281,7 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 - (void)mouseDown:(NSEvent*)anEvent
 {
 	scopeInspectionMouseDown = NO;
+	definitionMouseDown = NO;
 	[self clearGhostText];
 
 	if([self.inputContext handleEvent:anEvent] || !documentView || [anEvent type] != NSEventTypeLeftMouseDown || ignoreMouseDown)
@@ -4390,6 +4369,9 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 	mouseDownClickCount    = [anEvent clickCount];
 	mouseDownModifierFlags = [anEvent modifierFlags];
 
+	// ⌥-drag makes a column selection, so wait for mouse up.
+	definitionMouseDown = modifiers == NSEventModifierFlagOption && anEvent.clickCount == 1 && [[LSPManager sharedManager] hasClientForDocument:self.document];
+
 	BOOL hasFocus = (self.keyState & (OakViewViewIsFirstResponderMask|OakViewWindowIsKeyMask|OakViewApplicationIsActiveMask)) == (OakViewViewIsFirstResponderMask|OakViewWindowIsKeyMask|OakViewApplicationIsActiveMask);
 	if(!hasFocus)
 		mouseDownModifierFlags &= ~NSEventModifierFlagCommand;
@@ -4411,6 +4393,7 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 		return;
 
 	delayMouseDown = NO;
+	definitionMouseDown = NO;
 	if(_showDragCursor)
 	{
 		[self startDragForEvent:anEvent];
@@ -4467,11 +4450,46 @@ static scope::context_t add_modifiers_to_scope (scope::context_t scope, NSUInteg
 	[self.dragScrollTimer invalidate];
 	self.dragScrollTimer   = nil;
 	self.showDragCursor    = NO;
+
+	// Beyond the end of a line or between words ⌥-click only places the caret.
+	if(std::exchange(definitionMouseDown, NO) && mouseDownIndex.carry == 0 && [self isWordAtIndex:mouseDownIndex])
+		[self goToDefinitionAtIndex:mouseDownIndex.index inOtherPane:YES];
+}
+
+- (BOOL)isWordAtIndex:(ng::index_t const&)index
+{
+	ng::range_t const range = ng::extend(*documentView, index, kSelectionExtendToWord).last();
+	std::string const word  = documentView->substr(range.min().index, range.max().index);
+	return !word.empty() && (isalnum((unsigned char)word[0]) || word[0] == '_' || (word[0] & 0x80));
 }
 
 // ===================
 // = Change in Focus =
 // ===================
+
+- (BOOL)becomeFirstResponder
+{
+	BOOL const res = [super becomeFirstResponder];
+	if(documentView)
+		documentView->activate();
+	if([self.delegate respondsToSelector:@selector(textViewDidBecomeFirstResponder:)])
+		[self.delegate textViewDidBecomeFirstResponder:self];
+	return res;
+}
+
+- (BOOL)isActivePane
+{
+	return ![self.delegate respondsToSelector:@selector(textViewIsActivePane:)] || [self.delegate textViewIsActivePane:self];
+}
+
+// Our layout already follows the shared buffer, but nothing has redrawn it.
+- (void)documentDidChangeInOtherPane
+{
+	[self reflectDocumentSize];
+	[self setNeedsDisplay:YES];
+	[self updateSelection];
+	[self updateSymbol];
+}
 
 - (void)setKeyState:(NSUInteger)newState
 {

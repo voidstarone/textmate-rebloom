@@ -50,6 +50,18 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 - [ ] **Restart.** Restart the server: the old one exits normally (no
   "terminated" in its log) and diagnostics come back.
 
+- [ ] **Split editor.** In a file with a language server, ⌥-click a name: its
+  definition opens in a second pane beside the first, with keyboard focus.
+  ⌥-click there: the first pane is used, never a third. ⌘-click stays in the
+  same pane, and ⌥-drag still makes a column selection. Show one file in both
+  panes and type: the other pane redraws at once and does not scroll. ⌘S, the
+  title and the selected tab follow the focused pane. Drag the divider, and
+  toggle the file browser and the HTML output with the split open.
+
+- [ ] **Several definitions.** ⌘-click and ⌥-click a name with more than one
+  implementation (e.g. an interface method): a menu appears at the name. Press
+  a number: that place opens, in the same or the other pane. Escape does nothing.
+
 ## Formatters
 
 - [ ] **The prompt.** In a project whose `.tm_properties` sets

@@ -24,59 +24,32 @@
 	return _lspTheme;
 }
 
-// R1: Configurable definition filtering via .tm_properties
-- (NSDictionary*)bestDefinitionLocation:(NSArray<NSDictionary*>*)locations currentURI:(NSString*)currentUri
+// Leaves out places matching lspDefinitionExcludePattern (.tm_properties), and the
+// clicked line itself, unless nothing else remains.
+- (NSArray<NSDictionary*>*)definitionCandidates:(NSArray<NSDictionary*>*)locations fromLine:(NSUInteger)line
 {
-	if(locations.count <= 1)
-		return locations.firstObject;
-
-	std::string filePath = to_s(self.document.path ?: @"");
-	std::string fileType = to_s(self.document.fileType ?: @"");
-	std::string directory = to_s(self.document.directory ?: @"");
-	settings_t const settings = settings_for_path(filePath, fileType, directory);
-	std::string excludePattern = settings.get(kSettingsLSPDefinitionExcludePatternKey, "");
-
-	NSRegularExpression* regex = nil;
-	if(!excludePattern.empty())
+	std::string const pattern = settings_for_path(to_s(self.document.path), to_s(self.document.fileType), to_s(self.document.directory)).get(kSettingsLSPDefinitionExcludePatternKey, "");
+	if(!pattern.empty())
 	{
-		NSString* pattern = to_ns(excludePattern);
-		regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
-		if(!regex)
-			[self showToolTip:[NSString stringWithFormat:@"Invalid lspDefinitionExcludePattern: %@", pattern]];
-	}
-
-	NSDictionary* best = locations.firstObject;
-
-	for(NSUInteger i = 1; i < locations.count; i++)
-	{
-		NSDictionary* l = locations[i];
-		NSString* uri = l[@"uri"];
-		NSString* bestUri = best[@"uri"];
-
-		BOOL bestIsCurrent = currentUri && [bestUri isEqualToString:currentUri];
-		BOOL curIsCurrent = currentUri && [uri isEqualToString:currentUri];
-
-		// Prefer location in the current file
-		if(!bestIsCurrent && curIsCurrent)
+		if(NSRegularExpression* regex = [NSRegularExpression regularExpressionWithPattern:to_ns(pattern) options:0 error:nil])
 		{
-			best = l;
-			continue;
+			NSArray* included = [locations filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary* location, NSDictionary*){
+				NSString* uri = location[@"uri"];
+				return ![regex firstMatchInString:uri options:0 range:NSMakeRange(0, uri.length)];
+			}]];
+			locations = included.count ? included : locations;
 		}
-		if(bestIsCurrent && !curIsCurrent)
-			continue;
-
-		// Among equally-ranked locations, prefer non-excluded over excluded
-		if(regex)
+		else
 		{
-			BOOL bestExcluded = [regex firstMatchInString:bestUri options:0 range:NSMakeRange(0, bestUri.length)] != nil;
-			BOOL curExcluded = [regex firstMatchInString:uri options:0 range:NSMakeRange(0, uri.length)] != nil;
-
-			if(bestExcluded && !curExcluded)
-				best = l;
+			[self showToolTip:[NSString stringWithFormat:@"Invalid lspDefinitionExcludePattern: %@", to_ns(pattern)]];
 		}
 	}
 
-	return best;
+	NSString* path = self.document.path;
+	NSArray* elsewhere = [locations filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary* location, NSDictionary*){
+		return [location[@"line"] unsignedIntegerValue] != line || ![[NSURL URLWithString:location[@"uri"]].path isEqualToString:path];
+	}]];
+	return elsewhere.count ? elsewhere : locations;
 }
 
 // ========================
@@ -85,51 +58,100 @@
 
 - (void)lspGoToDefinition:(id)sender
 {
-	if(!documentView)
-		return;
+	if(documentView)
+		[self goToDefinitionAtIndex:documentView->ranges().last().last.index inOtherPane:NO];
+}
 
-	size_t caret = documentView->ranges().last().last.index;
-	lsp_position_t pos = lspPosition(*documentView, caret);
-
+// Goes to the definition or implementation, or shows a menu if there are several.
+- (void)goToDefinitionAtIndex:(size_t)index inOtherPane:(BOOL)otherPane
+{
 	OakDocument* doc = self.document;
-	if(!doc)
+	if(!documentView || !doc)
 		return;
 
+	lsp_position_t pos = lspPosition(*documentView, index);
 	[[LSPManager sharedManager] flushPendingChangesForDocument:doc];
 
 	__weak OakTextView* weakSelf = self;
-	[[LSPManager sharedManager] requestDefinitionForDocument:doc
-		line:pos.line
-		character:pos.character
-		completion:^(NSArray<NSDictionary*>* locations) {
-			OakTextView* strongSelf = weakSelf;
-			if(!strongSelf)
-				return;
+	[[LSPManager sharedManager] requestDefinitionsAndImplementationsForDocument:doc line:pos.line character:pos.character completion:^(NSArray<NSDictionary*>* definitions, NSArray<NSDictionary*>* implementations) {
+		OakTextView* strongSelf = weakSelf;
+		if(!strongSelf || !strongSelf.window || strongSelf.document != doc)
+			return;
 
-			if(locations.count == 0)
-			{
-				NSLog(@"[LSP] No definition found");
-				return;
-			}
-
-			NSString* currentUri = strongSelf.document.path ? [NSURL fileURLWithPath:strongSelf.document.path].absoluteString : nil;
-			NSDictionary* loc = [strongSelf bestDefinitionLocation:locations currentURI:currentUri];
-
-			NSString* uri = loc[@"uri"];
-			NSUInteger line = [loc[@"line"] unsignedIntegerValue];
-			NSUInteger character = [loc[@"character"] unsignedIntegerValue];
-
-			NSURL* url = [NSURL URLWithString:uri];
-			NSString* filePath = url.path;
-			if(!filePath)
-				return;
-
-			OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
-			text::range_t selection(lspPositionInFile(filePath, line, character));
-			[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
-		}];
+		NSArray<NSDictionary*>* candidates = [strongSelf definitionCandidates:[definitions arrayByAddingObjectsFromArray:implementations] fromLine:pos.line];
+		if(candidates.count == 0)
+			NSLog(@"[LSP] No definition found");
+		else if(candidates.count == 1)
+			[strongSelf showDefinition:candidates.firstObject inOtherPane:otherPane];
+		else
+			[strongSelf showDefinitionMenuForLocations:candidates implementations:implementations atIndex:index inOtherPane:otherPane];
+	}];
 }
 
+- (void)showDefinition:(NSDictionary*)location inOtherPane:(BOOL)otherPane
+{
+	NSString* filePath = [NSURL URLWithString:location[@"uri"]].path;
+	if(!filePath)
+		return;
+
+	OakDocument* targetDoc = [OakDocumentController.sharedInstance documentWithPath:filePath];
+	text::range_t selection(lspPositionInFile(filePath, [location[@"line"] unsignedIntegerValue], [location[@"character"] unsignedIntegerValue]));
+
+	id <OakTextViewDelegate> delegate = self.delegate;
+	if(otherPane && [delegate respondsToSelector:@selector(textView:showDocumentInOtherPane:andSelect:)])
+			[delegate textView:self showDocumentInOtherPane:targetDoc andSelect:to_ns(selection)];
+	else	[OakDocumentController.sharedInstance showDocument:targetDoc andSelect:selection inProject:nil bringToFront:YES];
+}
+
+- (void)showDefinitionMenuForLocations:(NSArray<NSDictionary*>*)locations implementations:(NSArray<NSDictionary*>*)implementations atIndex:(size_t)index inOtherPane:(BOOL)otherPane
+{
+	NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Definitions"];
+	menu.autoenablesItems = NO;
+
+	NSMutableDictionary<NSString*, NSArray<NSString*>*>* linesByPath = [NSMutableDictionary dictionary];
+	NSUInteger number = 0;
+	NSString* currentSection = nil;
+	for(NSDictionary* location in locations)
+	{
+		NSString* section = [implementations containsObject:location] ? @"Implementations" : @"Definitions";
+		if(![section isEqualToString:currentSection])
+			[menu addItem:[NSMenuItem sectionHeaderWithTitle:currentSection = section]];
+
+		NSString* path = [NSURL URLWithString:location[@"uri"]].path ?: @"";
+		if(!linesByPath[path])
+		{
+			OakDocument* doc  = [OakDocumentController.sharedInstance documentWithPath:path];
+			NSString* content = doc.isLoaded ? doc.content : [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+			linesByPath[path] = [content ?: @"" componentsSeparatedByString:@"\n"];
+		}
+
+		NSUInteger const line = [location[@"line"] unsignedIntegerValue];
+		NSString* text  = line < linesByPath[path].count ? [linesByPath[path][line] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
+		NSString* title = [NSString stringWithFormat:@"%@:%lu", path.lastPathComponent, (unsigned long)line + 1];
+		if(text.length > 80)
+			text = [[text substringToIndex:[text rangeOfComposedCharacterSequenceAtIndex:80].location] stringByAppendingString:@"…"];
+		if(text.length)
+			title = [title stringByAppendingFormat:@" — %@", text];
+
+		// The first ten are picked by pressing 1-9 and 0.
+		NSString* key = ++number <= 10 ? [NSString stringWithFormat:@"%lu", (unsigned long)number % 10] : @"";
+		NSMenuItem* item = [menu addItemWithTitle:title action:@selector(takeDefinitionFrom:) keyEquivalent:key];
+		item.keyEquivalentModifierMask = 0;
+		item.target            = self;
+		item.toolTip           = path;
+		item.representedObject = @{ @"location": location, @"inOtherPane": @(otherPane) };
+	}
+
+	CGRect const rect = documentView->rect_at_index(std::min(index, documentView->size()));
+	[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMinX(rect), NSMaxY(rect)) inView:self];
+}
+
+- (void)takeDefinitionFrom:(NSMenuItem*)sender
+{
+	[self showDefinition:sender.representedObject[@"location"] inOtherPane:[sender.representedObject[@"inOtherPane"] boolValue]];
+}
+
+// ==================
 // = LSP References =
 // ==================
 

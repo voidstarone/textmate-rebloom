@@ -12,6 +12,7 @@
 @interface DocumentWindowController (EditorContextTests)
 @property OakTextView* textView;
 - (void)setDocuments:(NSArray*)documents;
+- (void)textView:(OakTextView*)textView showDocumentInOtherPane:(OakDocument*)document andSelect:(NSString*)selection;
 - (void)setSelectedDocument:(OakDocument*)document;
 - (EditorContextSnapshot*)editorContextForMethod:(NSString*)method arguments:(NSDictionary*)arguments;
 - (NSDictionary*)testEditorContextForMethod:(NSString*)method arguments:(NSDictionary*)arguments;

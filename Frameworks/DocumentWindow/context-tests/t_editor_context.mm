@@ -14,6 +14,7 @@
 #import <document/OakDocument.h>
 #import <lsp/LSPManager.h>
 #import <lsp/LSPClient.h>
+#include <objc/runtime.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 
@@ -1124,6 +1125,243 @@ void test_editor_language_queries_refused_for_non_utf16_server ()
         [window setSelectedDocument:nil]; [window setDocuments:@[]]; [document close]; [window close];
         [DocumentWindowController enableSessionSave];
     });
+    OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
+}
+
+static void split_test_click (OakTextView* textView, NSUInteger character, NSEventModifierFlags modifiers, CGFloat dragBy = 0)
+{
+    NSWindow* window = textView.window;
+    NSRect rect = [window convertRectFromScreen:[(id <NSTextInputClient>)textView firstRectForCharacterRange:NSMakeRange(character, 1) actualRange:nullptr]];
+    NSPoint point = NSMakePoint(NSMinX(rect) + 1, NSMidY(rect));
+    auto const event = [&](NSEventType type, NSPoint at) {
+        return [NSEvent mouseEventWithType:type location:at modifierFlags:modifiers timestamp:0 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    };
+    [window makeFirstResponder:textView];
+    [textView mouseDown:event(NSEventTypeLeftMouseDown, point)];
+    if(dragBy)
+        point.x += dragBy, [textView mouseDragged:event(NSEventTypeLeftMouseDragged, point)];
+    [textView mouseUp:event(NSEventTypeLeftMouseUp, point)];
+}
+
+static NSArray<OakTextView*>* split_test_panes (DocumentWindowController* window)
+{
+    return [[window valueForKeyPath:@"editorSplitView.panes"] valueForKey:@"textView"];
+}
+
+// Option-click shows the definition in the pane not in use, opening it if there
+// is none; saving, tabs and undo follow the pane with focus.
+void test_split_editor_option_click_definition ()
+{
+    NSString* path      = [@"/tmp/textmate-split-a-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString* otherPath = [@"/tmp/textmate-split-b-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    OAK_ASSERT([@"one two three\n" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    OAK_ASSERT([@"other file\n" writeToFile:otherPath atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+
+    __block DocumentWindowController* window;
+    __block OakDocument* document;
+    __block OakDocument* other;
+    __block LSPClient* client;
+    __block OakTextView* left;
+    __block OakTextView* right;
+    dispatch_group_t loaded = dispatch_group_create();
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [NSApplication sharedApplication];
+        [DocumentWindowController disableSessionSave];
+        window = [[DocumentWindowController alloc] init];
+        document = [OakDocument documentWithPath:path];
+        other    = [OakDocument documentWithPath:otherPath];
+        for(OakDocument* doc in @[ document, other ]) {
+            doc.fileType = @"text.plain";
+            dispatch_group_enter(loaded);
+            [doc loadModalForWindow:nil completionHandler:^(OakDocumentIOResult status, NSString*, oak::uuid_t const&){
+                OAK_ASSERT(status == OakDocumentIOResultSuccess); dispatch_group_leave(loaded);
+            }];
+        }
+        NSString* fixture = [@(__FILE__).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"language_server.py"];
+        client = [[LSPClient alloc] initWithCommand:@"/usr/bin/python3" arguments:@[fixture] workingDirectory:@"/tmp" initOptions:nil];
+    });
+    OAK_ASSERT(dispatch_group_wait(loaded, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) == 0);
+
+    BOOL (^waitFor)(BOOL(^)(void)) = ^BOOL(BOOL(^condition)(void)){
+        for(int i = 0; i < 500; ++i) {
+            __block BOOL done = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{ done = condition(); });
+            if(done) return YES;
+            usleep(10000);
+        }
+        return NO;
+    };
+    OAK_ASSERT(waitFor(^BOOL{ return client.initialized; }));
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [window.window setContentSize:NSMakeSize(900, 500)];
+        [window setDocuments:@[document]]; [window setSelectedDocument:document];
+        [window.window.contentView layoutSubtreeIfNeeded];
+        [client openDocument:document languageId:@"plaintext"];
+        LSPManager* manager = LSPManager.sharedManager;
+        [manager valueForKey:@"documentClients"][document.identifier] = client;
+        [[manager valueForKey:@"openDocuments"] addObject:document.identifier];
+        left = window.textView;
+        OAK_ASSERT(split_test_panes(window).count == 1);
+
+        // A drag is a column selection, as before.
+        split_test_click(left, 1, NSEventModifierFlagOption, 30);
+        OAK_ASSERT(left.hasSelection);
+    });
+    usleep(300000);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(split_test_panes(window).count == 1);
+        split_test_click(left, 9, NSEventModifierFlagOption);
+    });
+
+    // The fixture's definition is at 0:3 of the same file.
+    OAK_ASSERT(waitFor(^BOOL{ return split_test_panes(window).count == 2; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        right = window.textView;
+        OAK_ASSERT(right != left && right == split_test_panes(window).lastObject);
+        OAK_ASSERT(window.window.firstResponder == right);
+        OAK_ASSERT(right.document == document && left.document == document);
+        OAK_ASSERT([right.selectionString isEqual:@"1:4"]);
+        OAK_ASSERT([left.selectionString isEqual:@"1:10"]);
+        OAK_ASSERT(window.documents.count == 1);
+
+        // An edit in one pane leaves the other pane's caret at its text, undo too.
+        [right insertText:@"XY"];
+        OAK_ASSERT([document.content isEqual:@"oneXY two three\n"]);
+        OAK_ASSERT([right.selectionString isEqual:@"1:6"]);
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return [left.selectionString isEqual:@"1:12"]; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [right performSelector:@selector(undo:) withObject:nil];
+        OAK_ASSERT([document.content isEqual:@"one two three\n"]);
+        OAK_MASSERT(right.selectionString.UTF8String, [right.selectionString isEqual:@"1:4"]);
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return [left.selectionString isEqual:@"1:10"]; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        // Again from the right pane: the left one is reused, no third pane.
+        split_test_click(right, 9, NSEventModifierFlagOption);
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.textView == left; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(split_test_panes(window).count == 2 && window.window.firstResponder == left);
+        OAK_ASSERT([left.selectionString isEqual:@"1:4"]);
+
+        // Another file gets a tab, and focus decides which document is selected.
+        [(id)window textView:left showDocumentInOtherPane:other andSelect:@"1:7"];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.selectedDocument == other; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(window.textView == right && right.document == other && left.document == document);
+        OAK_ASSERT([right.selectionString isEqual:@"1:7"]);
+        OAK_ASSERT(window.documents.count == 2 && window.documents[window.selectedTabIndex] == other);
+        [window.window makeFirstResponder:left];
+        OAK_ASSERT(window.selectedDocument == document && window.documents[window.selectedTabIndex] == document);
+        OAK_ASSERT(right.document == other && [right.selectionString isEqual:@"1:7"]);
+
+        // Closing the other pane's tab closes that pane.
+        [window setDocuments:@[document]];
+        OAK_ASSERT(split_test_panes(window).count == 1 && window.textView == left);
+
+        [window toggleSplitEditor:nil];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return split_test_panes(window).count == 2 && window.textView != left; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT(window.textView.document == document);
+        [window toggleSplitEditor:nil];
+        OAK_ASSERT(split_test_panes(window).count == 1 && window.textView != left && window.window.firstResponder == window.textView);
+
+        [LSPManager.sharedManager documentWillClose:document];
+        [client shutdown];
+        [window setSelectedDocument:nil]; [window setDocuments:@[]];
+        [document close]; [other close]; [window close];
+        [DocumentWindowController enableSessionSave];
+    });
+    OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:path error:nil] && [NSFileManager.defaultManager removeItemAtPath:otherPath error:nil]);
+}
+
+// With several definitions and implementations, a menu picks by number. Menu
+// tracking would block, so the test presses the key in the menu about to pop up.
+void test_split_editor_ambiguous_definition_menu ()
+{
+    NSString* path = [@"/tmp/textmate-split-menu-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    OAK_ASSERT([@"declare\nfirst\nsecond\ncaller\n" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+
+    __block DocumentWindowController* window;
+    __block OakDocument* document;
+    __block LSPClient* client;
+    __block OakTextView* left;
+    __block NSMenu* shownMenu;
+    __block NSString* keyToPress = @"2";
+    Method popUp = class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:));
+    IMP popUpWithKey = imp_implementationWithBlock(^BOOL(NSMenu* menu, NSMenuItem*, NSPoint, NSView*){
+        shownMenu = menu;
+        return [menu performKeyEquivalent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:keyToPress charactersIgnoringModifiers:keyToPress isARepeat:NO keyCode:0]];
+    });
+    IMP originalPopUp = method_setImplementation(popUp, popUpWithKey);
+
+    dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [NSApplication sharedApplication];
+        [DocumentWindowController disableSessionSave];
+        window = [[DocumentWindowController alloc] init];
+        document = [OakDocument documentWithPath:path]; document.fileType = @"text.plain";
+        [document loadModalForWindow:nil completionHandler:^(OakDocumentIOResult status, NSString*, oak::uuid_t const&){
+            OAK_ASSERT(status == OakDocumentIOResultSuccess); dispatch_semaphore_signal(loaded);
+        }];
+        NSString* fixture = [@(__FILE__).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"language_server.py"];
+        client = [[LSPClient alloc] initWithCommand:@"/usr/bin/python3" arguments:@[fixture, @"--implementations=2"] workingDirectory:@"/tmp" initOptions:nil];
+    });
+    OAK_ASSERT(dispatch_semaphore_wait(loaded, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)) == 0);
+
+    BOOL (^waitFor)(BOOL(^)(void)) = ^BOOL(BOOL(^condition)(void)){
+        for(int i = 0; i < 500; ++i) {
+            __block BOOL done = NO;
+            dispatch_sync(dispatch_get_main_queue(), ^{ done = condition(); });
+            if(done) return YES;
+            usleep(10000);
+        }
+        return NO;
+    };
+    OAK_ASSERT(waitFor(^BOOL{ return client.initialized; }));
+
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        [window.window setContentSize:NSMakeSize(900, 500)];
+        [window setDocuments:@[document]]; [window setSelectedDocument:document];
+        [window.window.contentView layoutSubtreeIfNeeded];
+        [client openDocument:document languageId:@"plaintext"];
+        LSPManager* manager = LSPManager.sharedManager;
+        [manager valueForKey:@"documentClients"][document.identifier] = client;
+        [[manager valueForKey:@"openDocuments"] addObject:document.identifier];
+        left = window.textView;
+        split_test_click(left, [document.content rangeOfString:@"caller"].location + 2, NSEventModifierFlagOption);
+    });
+
+    // The definition on line 1 is also an implementation, but listed once.
+    OAK_ASSERT(waitFor(^BOOL{ return split_test_panes(window).count == 2; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        NSArray* keys = [[shownMenu.itemArray valueForKey:@"keyEquivalent"] filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]];
+        OAK_ASSERT([keys isEqual:(@[ @"1", @"2", @"3" ])]);
+        OAK_ASSERT([[shownMenu.itemArray.lastObject title] hasSuffix:@":3 — second"]);
+        OAK_ASSERT(window.textView != left);
+        OAK_MASSERT(window.textView.selectionString.UTF8String, [window.textView.selectionString isEqual:@"2"]);
+
+        // From the definition itself only the implementations are offered.
+        shownMenu = nil;
+        keyToPress = @"2";
+        split_test_click(window.textView, 2, NSEventModifierFlagOption);
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return window.textView == left; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT([shownMenu itemWithTitle:@"Definitions"] == nil);
+        OAK_MASSERT(left.selectionString.UTF8String, [left.selectionString isEqual:@"3"]);
+
+        method_setImplementation(popUp, originalPopUp);
+        [LSPManager.sharedManager documentWillClose:document];
+        [client shutdown];
+        [window setSelectedDocument:nil]; [window setDocuments:@[]]; [document close]; [window close];
+        [DocumentWindowController enableSessionSave];
+    });
+    imp_removeBlock(popUpWithKey);
     OAK_ASSERT([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
 }
 

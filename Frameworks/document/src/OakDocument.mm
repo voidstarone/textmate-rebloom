@@ -176,6 +176,7 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 @interface OakDocument ()
 {
 	NSHashTable* _documentEditors;
+	__weak OakDocumentEditor* _activeDocumentEditor;
 	scm::status::type _scmStatus;
 	NSImage* _icon;
 	BOOL _iconIsModified;
@@ -538,7 +539,7 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 
 - (std::map<std::string, std::string>)extendedAttributeds
 {
-	for(OakDocumentEditor* editor in self.documentEditors)
+	for(OakDocumentEditor* editor in self.documentEditors.reverseObjectEnumerator) // the active editor has the last word
 		[editor documentWillSave:self];
 
 	std::map<std::string, std::string> res = {
@@ -1225,16 +1226,12 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 
 - (void)undo
 {
-	ng::ranges_t sel = _undoManager->undo();
-	for(OakDocumentEditor* editor in self.documentEditors)
-		editor.selection = sel;
+	self.documentEditors.firstObject.selection = _undoManager->undo();
 }
 
 - (void)redo
 {
-	ng::ranges_t sel = _undoManager->redo();
-	for(OakDocumentEditor* editor in self.documentEditors)
-		editor.selection = sel;
+	self.documentEditors.firstObject.selection = _undoManager->redo();
 }
 
 // We currently store these in buffer_t
@@ -1646,12 +1643,19 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 	[_documentEditors removeObject:anEditor];
 }
 
+- (void)activateDocumentEditor:(OakDocumentEditor*)anEditor
+{
+	_activeDocumentEditor = anEditor;
+}
+
 - (NSArray<OakDocumentEditor*>*)documentEditors
 {
 	NSMutableArray* res = [NSMutableArray array];
 	for(OakDocumentEditor* editor in _documentEditors)
 	{
-		if(editor)
+		if(editor && editor == _activeDocumentEditor)
+			[res insertObject:editor atIndex:0];
+		else if(editor)
 			[res addObject:editor];
 	}
 	return res;

@@ -145,6 +145,7 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	BOOL _documentRangeFormattingProvider;
 	BOOL _completionResolveProvider;
 	BOOL _renameProvider;
+	BOOL _implementationProvider;
 	BOOL _codeActionProvider;
 	BOOL _codeActionResolveProvider;
 	BOOL _documentDiagnosticProvider;
@@ -923,6 +924,7 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 				_documentRangeFormattingProvider = caps.contains("documentRangeFormattingProvider") && !caps["documentRangeFormattingProvider"].is_null() && (caps["documentRangeFormattingProvider"].is_boolean() ? caps["documentRangeFormattingProvider"].get<bool>() : true);
 				if(caps.contains("completionProvider") && caps["completionProvider"].contains("resolveProvider"))
 					_completionResolveProvider = caps["completionProvider"]["resolveProvider"].get<bool>();
+				_implementationProvider = caps.contains("implementationProvider") && !caps["implementationProvider"].is_null() && (caps["implementationProvider"].is_boolean() ? caps["implementationProvider"].get<bool>() : true);
 				_renameProvider = caps.contains("renameProvider") && !caps["renameProvider"].is_null() && (caps["renameProvider"].is_boolean() ? caps["renameProvider"].get<bool>() : true);
 				_codeActionProvider = caps.contains("codeActionProvider") && !caps["codeActionProvider"].is_null() && (caps["codeActionProvider"].is_boolean() ? caps["codeActionProvider"].get<bool>() : true);
 				if(caps.contains("codeActionProvider") && !caps["codeActionProvider"].is_boolean() && caps["codeActionProvider"].is_object() && caps["codeActionProvider"].contains("resolveProvider"))
@@ -959,7 +961,7 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 				if(result.contains("detail"))
 					[logMsg appendFormat:@"  %s", result["detail"].get<std::string>().c_str()];
 			}
-			else if([method isEqualToString:@"textDocument/definition"])
+			else if([method isEqualToString:@"textDocument/definition"] || [method isEqualToString:@"textDocument/implementation"])
 			{
 				size_t count = result.is_array() ? result.size() : (result.is_object() ? 1 : 0);
 				[logMsg appendFormat:@"  %lu location%s", (unsigned long)count, count == 1 ? "" : "s"];
@@ -1226,6 +1228,9 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 					}}
 				}},
 				{"definition", {
+					{"dynamicRegistration", false}
+				}},
+				{"implementation", {
 					{"dynamicRegistration", false}
 				}},
 				{"hover", {
@@ -1638,6 +1643,19 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 
 - (void)requestDefinitionForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback
 {
+	[self requestLocations:@"textDocument/definition" forURI:uri line:line character:character completion:callback];
+}
+
+- (void)requestImplementationForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback
+{
+	if(_implementationProvider)
+		[self requestLocations:@"textDocument/implementation" forURI:uri line:line character:character completion:callback];
+	else if(callback)
+		callback(@[]);
+}
+
+- (void)requestLocations:(NSString*)method forURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback
+{
 	if(!_initialized)
 	{
 		if(callback)
@@ -1650,10 +1668,10 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 		{"position", {{"line", (int)line}, {"character", (int)character}}}
 	};
 
-	[self sendRequest:@"textDocument/definition" params:params callback:^(id result) {
+	[self sendRequest:method params:params callback:^(id result) {
 		NSMutableArray<NSDictionary*>* locations = [NSMutableArray new];
 
-		// Response can be Location, Location[], or null
+		// Response can be Location, Location[], LocationLink[], or null
 		NSArray* items = nil;
 		if([result isKindOfClass:[NSArray class]])
 			items = result;
@@ -1662,8 +1680,8 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 
 		for(NSDictionary* item in items)
 		{
-			NSString* locationUri = item[@"uri"];
-			NSDictionary* range = item[@"range"];
+			NSString* locationUri = item[@"uri"] ?: item[@"targetUri"];
+			NSDictionary* range = item[@"range"] ?: item[@"targetSelectionRange"];
 			if(!locationUri || !range)
 				continue;
 

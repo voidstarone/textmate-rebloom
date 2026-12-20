@@ -423,6 +423,55 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	[client requestDefinitionForURI:uri line:line character:character completion:callback];
 }
 
+- (void)requestDefinitionsAndImplementationsForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>* definitions, NSArray<NSDictionary*>* implementations))callback
+{
+	static NSTimeInterval const kImplementationGracePeriod = 1;
+
+	LSPClient* client = _documentClients[document.identifier];
+	if(!client || !document.path)
+		return callback(@[], @[]);
+
+	__block NSArray<NSDictionary*>* definitions;
+	__block NSArray<NSDictionary*>* implementations;
+	__block BOOL didFinish = NO;
+
+	void(^finish)(void) = ^{
+		if(std::exchange(didFinish, YES))
+			return;
+
+		NSMutableSet<NSArray*>* seen = [NSMutableSet set];
+		NSArray<NSDictionary*>*(^unseen)(NSArray<NSDictionary*>*) = ^(NSArray<NSDictionary*>* locations){
+			NSMutableArray<NSDictionary*>* res = [NSMutableArray array];
+			for(NSDictionary* location in locations)
+			{
+				NSArray* place = @[ location[@"uri"], location[@"line"] ];
+				if(![seen containsObject:place])
+				{
+					[seen addObject:place];
+					[res addObject:location];
+				}
+			}
+			return res;
+		};
+		NSArray<NSDictionary*>* uniqueDefinitions = unseen(definitions);
+		callback(uniqueDefinitions, unseen(implementations));
+	};
+
+	NSString* uri = [NSURL fileURLWithPath:document.path].absoluteString;
+	[client requestImplementationForURI:uri line:line character:character completion:^(NSArray<NSDictionary*>* locations){
+		implementations = locations;
+		if(definitions)
+			finish();
+	}];
+	[client requestDefinitionForURI:uri line:line character:character completion:^(NSArray<NSDictionary*>* locations){
+		definitions = locations;
+		if(implementations)
+			finish();
+		else
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kImplementationGracePeriod * NSEC_PER_SEC), dispatch_get_main_queue(), finish);
+	}];
+}
+
 - (int)requestHoverForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSDictionary*))callback
 {
 	NSUUID* docId = document.identifier;

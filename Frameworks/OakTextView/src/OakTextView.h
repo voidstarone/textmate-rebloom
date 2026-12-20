@@ -30,6 +30,13 @@ enum OTVFontSmoothing : NSUInteger
 @optional
 // Return YES to consume a Command-click for scope inspection.
 - (BOOL)textView:(OakTextView*)textView inspectScope:(NSString*)scope;
+// The text view got keyboard focus.
+- (void)textViewDidBecomeFirstResponder:(OakTextView*)textView;
+// NO for the pane the user is not working in: it leaves save callbacks and format
+// on save alone, as for any document that is not the selected one. Default is YES.
+- (BOOL)textViewIsActivePane:(OakTextView*)textView;
+// Show the document in the pane beside textView, opening that pane if necessary.
+- (void)textView:(OakTextView*)textView showDocumentInOtherPane:(OakDocument*)document andSelect:(NSString*)selection;
 - (NSString*)scopeAttributes;
 - (std::map<std::string, std::string>)variables;
 @end
@@ -73,6 +80,7 @@ enum OTVFontSmoothing : NSUInteger
 - (NSUInteger)editorContextCaretByteOffset;
 
 - (void)updateDocumentMetadata;
+- (void)documentDidChangeInOtherPane;
 
 - (IBAction)toggleColumnSelection:(id)sender;
 - (IBAction)toggleMacroRecording:(id)sender;

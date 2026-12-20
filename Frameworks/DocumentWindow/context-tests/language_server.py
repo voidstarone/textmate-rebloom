@@ -5,10 +5,14 @@ import time
 
 # Pass --position-encoding=utf-8 to answer as a server that advertises UTF-16 but
 # encodes positions differently; the default keeps every other fixture test intact.
+# Pass --implementations=N to offer implementations, on lines 0 to N.
 position_encoding = "utf-16"
+implementations = 0
 for argument in sys.argv[1:]:
     if argument.startswith("--position-encoding="):
         position_encoding = argument.split("=", 1)[1]
+    elif argument.startswith("--implementations="):
+        implementations = int(argument.split("=", 1)[1])
 
 
 def send(message):
@@ -44,6 +48,7 @@ while True:
     if method == "initialize":
         reply(identifier, {"capabilities": {"positionEncoding": position_encoding, "textDocumentSync": 1,
             "definitionProvider": True, "referencesProvider": True, "hoverProvider": True,
+            "implementationProvider": implementations > 0,
             "documentSymbolProvider": True, "workspaceSymbolProvider": True}})
     elif method == "textDocument/didOpen":
         text = params["textDocument"]["text"]
@@ -52,6 +57,8 @@ while True:
     elif method == "textDocument/definition":
         reply(identifier, [{"targetUri": params["textDocument"]["uri"],
             "targetRange": span(), "targetSelectionRange": span(0, 3)}])
+    elif method == "textDocument/implementation":
+        reply(identifier, [{"uri": params["textDocument"]["uri"], "range": span(i)} for i in range(implementations + 1)])
     elif method == "textDocument/references":
         size = 206 if params["context"]["includeDeclaration"] else 205
         reply(identifier, [{"uri": params["textDocument"]["uri"], "range": span(i)} for i in range(size)])

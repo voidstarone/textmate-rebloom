@@ -45,6 +45,7 @@ struct document_view_t : ng::buffer_api_t
 		invisibles_map = settings.get(kSettingsInvisiblesMapKey, "");
 	}
 
+	void activate ()                              { [_document_editor activate]; }
 	bool begin_change_grouping ()                 { return [_document_editor beginChangeGrouping]; }
 	bool end_change_grouping ()                   { return [_document_editor endChangeGrouping]; }
 
@@ -294,6 +295,7 @@ struct diagnostic_banner_t
 	BOOL ignoreMouseDown;
 	BOOL delayMouseDown;
 	BOOL scopeInspectionMouseDown;
+	BOOL definitionMouseDown; // ⌥-click that becomes Go to Definition unless dragged
 
 	// ===============
 	// = Drag'n'drop =
@@ -394,6 +396,7 @@ struct diagnostic_banner_t
 - (void)updateSymbol;
 - (void)updateMarkedRanges;
 - (void)redisplayFrom:(size_t)from to:(size_t)to;
+- (BOOL)isActivePane;
 - (NSImage*)imageForRanges:(ng::ranges_t const&)ranges imageRect:(NSRect*)outRect;
 - (void)showToolTip:(NSString*)text;
 - (std::map<std::string, std::string>)variables;
@@ -460,7 +463,7 @@ struct diagnostic_banner_t
 - (void)showCodeActionsMenu:(NSArray<NSDictionary*>*)actions atPoint:(NSPoint)point;
 - (BOOL)canRequestCodeActions;
 - (OakThemeEnvironment*)lspTheme;
-- (NSDictionary*)bestDefinitionLocation:(NSArray<NSDictionary*>*)locations currentURI:(NSString*)currentUri;
+- (void)goToDefinitionAtIndex:(size_t)index inOtherPane:(BOOL)otherPane;
 @end
 
 @interface OakTextView (Formatting)

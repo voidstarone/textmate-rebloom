@@ -47,6 +47,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	NSUInteger _cursorLine;
 	BOOL _cursorLineHasActions;
 	NSUInteger _probeGeneration;
+	BOOL _redrawScheduled;
 }
 @property (nonatomic, readonly) OTVStatusBar* statusBar;
 @property (nonatomic) SymbolChooser* symbolChooser;
@@ -609,6 +610,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 
 - (void)showBundleItemSelector:(NSPopUpButton*)bundleItemsPopUp
 {
+	[self focusTextViewIfOtherPaneHasFocus];
 	NSMenu* bundleItemsMenu = bundleItemsPopUp.menu;
 	[bundleItemsMenu removeAllItems];
 
@@ -910,6 +912,32 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 {
 	[LSPManager.sharedManager documentDidChange:notification.object];
 	[[CopilotManager sharedManager] documentDidChange:notification.object];
+
+	// Sent in the middle of the edit, so wait until our layout has seen it too.
+	if(![_textView isActivePane] && !std::exchange(_redrawScheduled, YES))
+	{
+		__weak OakDocumentView* weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[weakSelf redrawAfterChangeInOtherPane];
+		});
+	}
+}
+
+- (void)redrawAfterChangeInOtherPane
+{
+	_redrawScheduled = NO;
+	if(!self.document)
+		return;
+	[_textView documentDidChangeInOtherPane];
+	[gutterView setNeedsDisplay:YES];
+}
+
+// Bundle items picked in our status bar act on the focused text view.
+- (void)focusTextViewIfOtherPaneHasFocus
+{
+	NSResponder* firstResponder = self.window.firstResponder;
+	if(firstResponder != _textView && [firstResponder isKindOfClass:[OakTextView class]])
+		[self.window makeFirstResponder:_textView];
 }
 
 - (void)documentDidSave:(NSNotification*)notification
