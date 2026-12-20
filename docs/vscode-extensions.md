@@ -1,8 +1,25 @@
 # VS Code extensions
 
-TextMate can install the declarative parts of a VS Code extension as a bundle. In **Settings → Bundles**, select the **VS Code Extensions** tab, click **Add VS Code Extension…** and choose `.vsix` files, or folders of unpacked extensions such as those in `~/.vscode/extensions` (where the panel opens). Several can be chosen at once. Opening a `.vsix` file in TextMate, or dropping it on the icon, does the same, and shows it on that tab.
+TextMate can install the declarative parts of a VS Code extension as a bundle. Find one in **Settings → Bundles**, on the **VS Code Extensions** tab, see [Finding extensions](#finding-extensions).
+
+To add one that you already have, click **Add VS Code Extension…** and choose `.vsix` files, or folders of unpacked extensions such as those in `~/.vscode/extensions` (where the panel opens). Several can be chosen at once. Opening a `.vsix` file in TextMate, or dropping it on the icon, does the same, and shows it on that tab.
 
 Before anything is installed, a summary lists what each extension adds, and what in it is not supported.
+
+## Finding extensions
+
+Type in the search field of the **VS Code Extensions** tab to search the extensions available on [Open VSX](https://open-vsx.org), the registry run by the Eclipse Foundation. Microsoft's own marketplace may only be used with Microsoft's products, so some extensions there can't be found this way.
+
+Each result shows its identifier (`publisher.name`), version, downloads, and whether Open VSX has verified the publisher. Go by the identifier, as several extensions can have the same name. **Install** downloads the extension and then shows the summary of what TextMate can use, as for any other. Many extensions only run code and have nothing for TextMate, which is known only after the download. **Update** is shown for an installed extension when there is a newer version.
+
+Turn on **Only search installed** to search the installed extensions by name and identifier instead. With an empty search field, they are listed in either case.
+
+What is sent and checked:
+
+- What you type is sent to open-vsx.org when you pause typing. Nothing is sent while the field is empty or **Only search installed** is on. Which extensions you have installed is not sent, nor are cookies or the version of TextMate. As with any website, the server sees your IP address.
+- Connections are encrypted and go only to open-vsx.org and openvsx.eclipsecontent.org, which has the files. Downloads are limited to 250 MB.
+- A download is compared with the SHA-256 checksum published with it, which detects a damaged download. The checksum is from the same server, so it does not prove who made the extension.
+- Language servers that are part of an extension can't be used when it is installed this way, see below.
 
 ## What is converted
 
@@ -66,6 +83,6 @@ Extensions added with an earlier version of TextMate lack their language configu
 
 ## Updating and removing
 
-Installing an extension again replaces its bundle. Extensions are not updated automatically. They are listed on the **VS Code Extensions** tab of Settings → Bundles with their identifier (`publisher.name`) and version, and can be searched by name or identifier. Clear the checkbox to remove one.
+Installing an extension again replaces its bundle. Extensions are not updated automatically; search for one to see whether there is a newer version. Installed ones are listed on the **VS Code Extensions** tab of Settings → Bundles with their identifier (`publisher.name`) and version. Clear the checkbox to remove one.
 
 The bundles are in `~/Library/Application Support/TextMate/Pristine Copy/Bundles`, named after the extension (`publisher.name.tmbundle`). Changes made in the Bundle Editor are stored separately and are kept when the extension is installed again.
