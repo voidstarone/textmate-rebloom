@@ -14,6 +14,8 @@ extern NSNotificationName const OakDocumentDidSaveNotification;
 extern NSNotificationName const OakDocumentWillCloseNotification;
 extern NSNotificationName const OakDocumentWillShowAlertNotification;
 extern NSString* OakDocumentBookmarkIdentifier;
+extern NSString* OakDocumentBreakpointIdentifier;    // with the reason as content when the debugger rejected it
+extern NSString* OakDocumentExecutionLineIdentifier; // where the program being debugged is stopped
 
 typedef NS_ENUM(NSInteger, OakDocumentIOResult) {
 	OakDocumentIOResultSuccess = 0,
@@ -96,6 +98,7 @@ typedef NS_ENUM(NSInteger, OakDocumentIOResult) {
 - (void)setMarkOfType:(NSString*)aMark atPosition:(text::pos_t const&)aPos content:(NSString*)value;
 - (void)removeMarkOfType:(NSString*)aMark atPosition:(text::pos_t const&)aPos;
 - (void)removeAllMarksOfType:(NSString*)aMark;
+- (NSArray<NSNumber*>*)linesWithMarksOfType:(NSString*)aMark; // from 0, also for a document that is not loaded
 - (NSString*)stringifyMarksOfType:(NSString*)aMark;
 + (void)removeAllMarksOfType:(NSString*)aMark;
 
