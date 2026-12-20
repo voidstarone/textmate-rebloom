@@ -34,6 +34,18 @@ Use a release build (`make release`), installed in `/Applications`, so that
 - [ ] **Status reports.** A Codex tab shows a status icon (spinner while
   working). If not, `~/Library/Logs/TextMate/agent-status.log` says why.
 
+## Debugger
+
+Use a folder with a small C program built with `clang -g`.
+
+- [ ] **Start to finish.** Debug → Start Debugging offers to create `launch.json`. Set
+  `program`, click left of a line number, and press F5: the dialog shows the program, then
+  the arrow stops at the breakpoint. F6, F7 and F8 step, F5 continues to the end.
+- [ ] **Nothing is left running.** While paused, close the window; repeat and quit
+  TextMate. `pgrep -fl lldb-dap` and `pgrep` for the program find nothing.
+- [ ] **Panel.** Drag its divider, hide and show it, and use it with the terminal panel
+  and the split editor open.
+
 ## Language servers (LSP)
 
 Use a project with a language server (e.g. TypeScript, Python, Rust).

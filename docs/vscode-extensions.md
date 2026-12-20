@@ -13,7 +13,7 @@ Before anything is installed, a summary lists what each extension adds, and what
 | Snippets | Snippets with the same tab triggers, limited to the same languages |
 | Color themes | Themes, in **View → Theme** |
 
-Everything else needs VS Code to run the extension's code: commands, completion, debuggers, views, and so on. An extension that only has those can't be installed. For language servers, see [Language servers](language-servers.md).
+Everything else needs VS Code to run the extension's code: commands, completion, debuggers, views, and so on. An extension that only has those can't be installed. For language servers, see [Language servers](language-servers.md), and for debugging with adapters that run on their own, [Debugger](debugger.md).
 
 Some details differ:
 
