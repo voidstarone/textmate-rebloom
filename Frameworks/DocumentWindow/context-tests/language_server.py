@@ -5,7 +5,7 @@ import time
 
 # Pass --position-encoding=utf-8 to answer as a server that advertises UTF-16 but
 # encodes positions differently; the default keeps every other fixture test intact.
-# Pass --implementations=N to offer implementations, on lines 0 to N.
+# Pass --implementations=N to offer implementations, on lines 0 to N, and callers, on line N.
 position_encoding = "utf-16"
 implementations = 0
 for argument in sys.argv[1:]:
@@ -48,7 +48,7 @@ while True:
     if method == "initialize":
         reply(identifier, {"capabilities": {"positionEncoding": position_encoding, "textDocumentSync": 1,
             "definitionProvider": True, "referencesProvider": True, "hoverProvider": True,
-            "implementationProvider": implementations > 0,
+            "implementationProvider": implementations > 0, "callHierarchyProvider": implementations > 0,
             "documentSymbolProvider": True, "workspaceSymbolProvider": True}})
     elif method == "textDocument/didOpen":
         text = params["textDocument"]["text"]
@@ -59,6 +59,13 @@ while True:
             "targetRange": span(), "targetSelectionRange": span(0, 3)}])
     elif method == "textDocument/implementation":
         reply(identifier, [{"uri": params["textDocument"]["uri"], "range": span(i)} for i in range(implementations + 1)])
+    elif method == "textDocument/prepareCallHierarchy":
+        reply(identifier, [{"name": "called", "kind": 12, "uri": params["textDocument"]["uri"], "range": span(), "selectionRange": span(), "data": {"token": 7}}])
+    elif method == "callHierarchy/incomingCalls":
+        # The item, with its data, must come back as it was sent.
+        item = params["item"]
+        calls = [{"from": item, "fromRanges": [span(implementations, 2)]}] if item["data"] == {"token": 7} else []
+        reply(identifier, calls)
     elif method == "textDocument/references":
         size = 206 if params["context"]["includeDeclaration"] else 205
         reply(identifier, [{"uri": params["textDocument"]["uri"], "range": span(i)} for i in range(size)])

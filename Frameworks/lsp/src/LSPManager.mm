@@ -472,6 +472,25 @@ static std::string detectWorkspaceRoot (std::string const& filePath)
 	}];
 }
 
+- (void)requestImplementationsForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback
+{
+	LSPClient* client = _documentClients[document.identifier];
+	if(!client || !document.path)
+		return callback(@[]);
+	[client requestImplementationForURI:[NSURL fileURLWithPath:document.path].absoluteString line:line character:character completion:callback];
+}
+
+- (void)requestCallersForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback
+{
+	LSPClient* client = _documentClients[document.identifier];
+	if(!client || !document.path)
+		return callback(@[]);
+	[client requestCallersForURI:[NSURL fileURLWithPath:document.path].absoluteString line:line character:character completion:callback];
+}
+
+- (BOOL)serverSupportsImplementationsForDocument:(OakDocument*)document { return _documentClients[document.identifier].implementationProvider; }
+- (BOOL)serverSupportsCallersForDocument:(OakDocument*)document         { return _documentClients[document.identifier].callHierarchyProvider; }
+
 - (int)requestHoverForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSDictionary*))callback
 {
 	NSUUID* docId = document.identifier;

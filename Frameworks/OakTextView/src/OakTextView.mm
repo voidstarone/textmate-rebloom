@@ -2390,11 +2390,39 @@ static void update_menu_key_equivalents (NSMenu* menu, std::multimap<std::string
 				[menu addItemWithTitle:item.title action:item.action keyEquivalent:@""];
 		else	[menu addItem:[NSMenuItem separatorItem]];
 	}
+
+	if([self canShowSymbolMenuForRanges:someRanges])
+	{
+		ng::range_t const symbol = someRanges.last(), selected = documentView->ranges().last();
+		if(symbol.min() < selected.min() || selected.max() < symbol.max()) // else selected already, e.g. as misspelled
+		{
+			AUTO_REFRESH;
+			documentView->set_ranges(someRanges); // the symbol commands act at the caret
+		}
+
+		NSInteger i = 0;
+		for(NSMenuItem* item in [self symbolMenuItems])
+			[menu insertItem:item atIndex:i++];
+	}
 	return menu;
+}
+
+// A caret in a word, or a selection within one.
+- (BOOL)canShowSymbolMenuForRanges:(ng::ranges_t const&)ranges
+{
+	if(ranges.size() != 1 || ranges.last().max().carry || ![[LSPManager sharedManager] hasClientForDocument:self.document])
+		return NO;
+
+	ng::range_t const word = ng::extend(*documentView, ranges.last().min(), kSelectionExtendToWord).last();
+	return [self isWordAtIndex:ranges.last().min()] && ranges.last().max().index <= word.max().index;
 }
 
 - (NSMenu*)menuForEvent:(NSEvent*)anEvent
 {
+	// Menu commands go to the first responder, which may be the other pane.
+	if(self.window.firstResponder != self)
+		[self.window makeFirstResponder:self];
+
 	NSPoint point = [self convertPoint:[anEvent locationInWindow] fromView:nil];
 	ng::index_t index = documentView->index_at_point(point);
 	bool clickInSelection = false;
@@ -3101,6 +3129,10 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 		[aMenuItem updateTitle:[NSString stringWithCxxString:format_string::replace(to_s(aMenuItem.title), "\\b(\\w+) / (Selection)\\b", showSelection ? "$2" : "$1")]];
 		return hasDoc || showSelection;
 	}
+	else if([aMenuItem action] == @selector(lspGoToImplementation:))
+		return [[LSPManager sharedManager] serverSupportsImplementationsForDocument:self.document];
+	else if([aMenuItem action] == @selector(lspShowCallers:))
+		return [[LSPManager sharedManager] serverSupportsCallersForDocument:self.document];
 	else if([aMenuItem action] == @selector(lspRename:))
 	{
 		OakDocument* doc = self.document;
@@ -3121,7 +3153,7 @@ static char const* kOakMenuItemTitle = "OakMenuItemTitle";
 		bool enabled = settings.get("lspCodeActions", true);
 		return enabled && [[LSPManager sharedManager] serverSupportsCodeActionsForDocument:doc];
 	}
-	else if([aMenuItem action] == @selector(lspGoToDefinition:) || [aMenuItem action] == @selector(lspShowHoverInfo:) || [aMenuItem action] == @selector(lspFindReferences:) || [aMenuItem action] == @selector(lspComplete:))
+	else if([aMenuItem action] == @selector(lspGoToDefinition:) || [aMenuItem action] == @selector(lspGoToDefinitionInOtherPane:) || [aMenuItem action] == @selector(lspShowHoverInfo:) || [aMenuItem action] == @selector(lspFindReferences:) || [aMenuItem action] == @selector(lspComplete:))
 	{
 		OakDocument* doc = self.document;
 		return doc && [[LSPManager sharedManager] hasClientForDocument:doc];

@@ -397,6 +397,7 @@ struct diagnostic_banner_t
 - (void)updateMarkedRanges;
 - (void)redisplayFrom:(size_t)from to:(size_t)to;
 - (BOOL)isActivePane;
+- (BOOL)isWordAtIndex:(ng::index_t const&)index;
 - (NSImage*)imageForRanges:(ng::ranges_t const&)ranges imageRect:(NSRect*)outRect;
 - (void)showToolTip:(NSString*)text;
 - (std::map<std::string, std::string>)variables;
@@ -464,6 +465,7 @@ struct diagnostic_banner_t
 - (BOOL)canRequestCodeActions;
 - (OakThemeEnvironment*)lspTheme;
 - (void)goToDefinitionAtIndex:(size_t)index inOtherPane:(BOOL)otherPane;
+- (NSArray<NSMenuItem*>*)symbolMenuItems;
 @end
 
 @interface OakTextView (Formatting)

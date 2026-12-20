@@ -384,6 +384,9 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"LSP",
 					.submenu = {
 						{ @"Go to Definition",                     @selector(lspGoToDefinition:),           @"d", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
+						{ @"Go to Definition in Other Pane",       @selector(lspGoToDefinitionInOtherPane:) },
+						{ @"Go to Implementation",                 @selector(lspGoToImplementation:) },
+						{ @"Show Callers",                         @selector(lspShowCallers:) },
 						{ @"Show Hover Info",                      @selector(lspShowHoverInfo:) },
 						{ @"Find References",                      @selector(lspFindReferences:),           @"r", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagControl },
 						{ @"Rename Symbol",                        @selector(lspRename:),                   @"r", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagShift },

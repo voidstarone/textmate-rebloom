@@ -1291,6 +1291,7 @@ void test_split_editor_ambiguous_definition_menu ()
     __block LSPClient* client;
     __block OakTextView* left;
     __block NSMenu* shownMenu;
+    __block NSMenu* contextMenu;
     __block NSString* keyToPress = @"2";
     Method popUp = class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:));
     IMP popUpWithKey = imp_implementationWithBlock(^BOOL(NSMenu* menu, NSMenuItem*, NSPoint, NSView*){
@@ -1354,6 +1355,34 @@ void test_split_editor_ambiguous_definition_menu ()
     dispatch_sync(dispatch_get_main_queue(), ^{
         OAK_ASSERT([shownMenu itemWithTitle:@"Definitions"] == nil);
         OAK_MASSERT(left.selectionString.UTF8String, [left.selectionString isEqual:@"3"]);
+
+        // Right-click a symbol in the pane without focus: its commands act there.
+        OakTextView* right = split_test_panes(window).lastObject;
+        NSRect rect = [window.window convertRectFromScreen:[(id <NSTextInputClient>)right firstRectForCharacterRange:NSMakeRange([document.content rangeOfString:@"caller"].location + 2, 1) actualRange:nullptr]];
+        NSEvent* rightClick = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown location:NSMakePoint(NSMinX(rect) + 1, NSMidY(rect)) modifierFlags:0 timestamp:0 windowNumber:window.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+        contextMenu = [right menuForEvent:rightClick];
+        OAK_ASSERT(window.window.firstResponder == right && window.textView == right);
+        OAK_ASSERT([contextMenu.itemArray.firstObject.title isEqual:@"Jump to Definition"]);
+        for(NSString* title in @[ @"Jump to Definition in Other Pane", @"Jump to Implementation", @"Find References", @"Show Callers", @"Show Quick Help" ]) {
+            NSMenuItem* item = [contextMenu itemWithTitle:title];
+            OAK_MASSERT(title.UTF8String, item.target == right && [right validateMenuItem:item]);
+        }
+        OAK_ASSERT([contextMenu itemWithTitle:@"Cut"] && [contextMenu itemWithTitle:@"Paste"]);
+        OAK_ASSERT(![right validateMenuItem:[[contextMenu itemWithTitle:@"Refactor"].submenu itemWithTitle:@"Rename…"]]); // the fixture cannot rename
+
+        [window.window orderFront:nil]; // so that jumps in the same pane find this window
+        shownMenu  = nil;
+        keyToPress = @"1";
+        left       = right;
+        [contextMenu performActionForItemAtIndex:[contextMenu indexOfItemWithTitle:@"Jump to Implementation"]];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return shownMenu && [left.selectionString isEqual:@"1"]; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        OAK_ASSERT([shownMenu itemWithTitle:@"Definitions"] == nil && window.textView == left);
+        [contextMenu performActionForItemAtIndex:[contextMenu indexOfItemWithTitle:@"Show Callers"]];
+    });
+    OAK_ASSERT(waitFor(^BOOL{ return [left.selectionString isEqual:@"3:3"]; }));
+    dispatch_sync(dispatch_get_main_queue(), ^{
 
         method_setImplementation(popUp, originalPopUp);
         [LSPManager.sharedManager documentWillClose:document];

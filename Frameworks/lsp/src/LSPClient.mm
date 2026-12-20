@@ -146,6 +146,7 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 	BOOL _completionResolveProvider;
 	BOOL _renameProvider;
 	BOOL _implementationProvider;
+	BOOL _callHierarchyProvider;
 	BOOL _codeActionProvider;
 	BOOL _codeActionResolveProvider;
 	BOOL _documentDiagnosticProvider;
@@ -925,6 +926,7 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 				if(caps.contains("completionProvider") && caps["completionProvider"].contains("resolveProvider"))
 					_completionResolveProvider = caps["completionProvider"]["resolveProvider"].get<bool>();
 				_implementationProvider = caps.contains("implementationProvider") && !caps["implementationProvider"].is_null() && (caps["implementationProvider"].is_boolean() ? caps["implementationProvider"].get<bool>() : true);
+				_callHierarchyProvider = caps.contains("callHierarchyProvider") && !caps["callHierarchyProvider"].is_null() && (caps["callHierarchyProvider"].is_boolean() ? caps["callHierarchyProvider"].get<bool>() : true);
 				_renameProvider = caps.contains("renameProvider") && !caps["renameProvider"].is_null() && (caps["renameProvider"].is_boolean() ? caps["renameProvider"].get<bool>() : true);
 				_codeActionProvider = caps.contains("codeActionProvider") && !caps["codeActionProvider"].is_null() && (caps["codeActionProvider"].is_boolean() ? caps["codeActionProvider"].get<bool>() : true);
 				if(caps.contains("codeActionProvider") && !caps["codeActionProvider"].is_boolean() && caps["codeActionProvider"].is_object() && caps["codeActionProvider"].contains("resolveProvider"))
@@ -1231,6 +1233,9 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 					{"dynamicRegistration", false}
 				}},
 				{"implementation", {
+					{"dynamicRegistration", false}
+				}},
+				{"callHierarchy", {
 					{"dynamicRegistration", false}
 				}},
 				{"hover", {
@@ -1652,6 +1657,39 @@ static void extractExtensionsFromGlob (NSString* pattern, NSMutableSet<NSString*
 		[self requestLocations:@"textDocument/implementation" forURI:uri line:line character:character completion:callback];
 	else if(callback)
 		callback(@[]);
+}
+
+- (void)requestCallersForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback
+{
+	if(!_initialized || !_callHierarchyProvider)
+		return callback(@[]);
+
+	json params = {
+		{"textDocument", {{"uri", uri.UTF8String}}},
+		{"position", {{"line", (int)line}, {"character", (int)character}}}
+	};
+
+	__weak LSPClient* weakSelf = self;
+	[self sendRequest:@"textDocument/prepareCallHierarchy" params:params callback:^(id result) {
+		LSPClient* strongSelf = weakSelf;
+		NSDictionary* function = [result isKindOfClass:[NSArray class]] ? [result firstObject] : nil;
+		if(!strongSelf || !function)
+			return callback(@[]);
+
+		[strongSelf sendRequest:@"callHierarchy/incomingCalls" params:json{{"item", [strongSelf convertToJSON:function]}} callback:^(id result) {
+			NSMutableArray<NSDictionary*>* locations = [NSMutableArray array];
+			for(NSDictionary* call in [result isKindOfClass:[NSArray class]] ? result : @[])
+			{
+				NSString* callerURI = call[@"from"][@"uri"];
+				for(NSDictionary* range in call[@"fromRanges"])
+				{
+					if(callerURI)
+						[locations addObject:@{ @"uri": callerURI, @"line": range[@"start"][@"line"] ?: @0, @"character": range[@"start"][@"character"] ?: @0 }];
+				}
+			}
+			callback(locations);
+		}];
+	}];
 }
 
 - (void)requestLocations:(NSString*)method forURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback

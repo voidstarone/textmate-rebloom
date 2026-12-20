@@ -19,6 +19,8 @@ extern NSString* const LSPServerStatusDidChangeNotification;
 // Definitions, then implementations, each place once. Implementations that take
 // much longer than the definitions are left out.
 - (void)requestDefinitionsAndImplementationsForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>* definitions, NSArray<NSDictionary*>* implementations))callback;
+- (void)requestImplementationsForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
+- (void)requestCallersForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
 - (int)requestHoverForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSDictionary*))callback;
 - (void)cancelRequest:(int)requestId forDocument:(OakDocument*)document;
 - (void)requestReferencesForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
@@ -29,6 +31,8 @@ extern NSString* const LSPServerStatusDidChangeNotification;
 - (BOOL)serverSupportsFormattingForDocument:(OakDocument*)document;
 - (BOOL)serverSupportsRangeFormattingForDocument:(OakDocument*)document;
 - (BOOL)serverSupportsRenameForDocument:(OakDocument*)document;
+- (BOOL)serverSupportsImplementationsForDocument:(OakDocument*)document;
+- (BOOL)serverSupportsCallersForDocument:(OakDocument*)document;
 - (NSArray<NSDictionary*>*)diagnosticsForDocument:(OakDocument*)document atLine:(NSUInteger)line character:(NSUInteger)character endLine:(NSUInteger)endLine endCharacter:(NSUInteger)endCharacter;
 - (void)requestPrepareRenameForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSDictionary*))callback;
 - (void)requestRenameForDocument:(OakDocument*)document line:(NSUInteger)line character:(NSUInteger)character newName:(NSString*)newName completion:(void(^)(NSDictionary*))callback;

@@ -32,6 +32,8 @@ extern NSString* const LSPShowMessageRequestNotification;
 @property (nonatomic, readonly) BOOL documentRangeFormattingProvider;
 @property (nonatomic, readonly) BOOL completionResolveProvider;
 @property (nonatomic, readonly) BOOL renameProvider;
+@property (nonatomic, readonly) BOOL implementationProvider;
+@property (nonatomic, readonly) BOOL callHierarchyProvider;
 @property (nonatomic, readonly) BOOL codeActionProvider;
 @property (nonatomic, readonly) BOOL codeActionResolveProvider;
 @property (nonatomic, readonly) NSArray<NSString*>* executeCommands;
@@ -44,6 +46,8 @@ extern NSString* const LSPShowMessageRequestNotification;
 - (void)requestCompletionForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
 // Empty at once when the server does not offer implementations.
 - (void)requestImplementationForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
+// The places calling the function at the position.
+- (void)requestCallersForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
 - (void)requestDefinitionForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;
 - (int)requestHoverForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSDictionary*))callback;
 - (void)requestReferencesForURI:(NSString*)uri line:(NSUInteger)line character:(NSUInteger)character completion:(void(^)(NSArray<NSDictionary*>*))callback;

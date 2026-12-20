@@ -62,6 +62,11 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   implementation (e.g. an interface method): a menu appears at the name. Press
   a number: that place opens, in the same or the other pane. Escape does nothing.
 
+- [ ] **Symbol context menu.** Right-click a name, also in the pane without
+  focus: the caret moves there and the menu starts with Jump to Definition.
+  Try each item, including Refactor ▸ Rename…. Right-click in blank space, and
+  in a file without a language server: only the usual items show.
+
 ## Formatters
 
 - [ ] **The prompt.** In a project whose `.tm_properties` sets

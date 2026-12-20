@@ -59,11 +59,41 @@
 - (void)lspGoToDefinition:(id)sender
 {
 	if(documentView)
-		[self goToDefinitionAtIndex:documentView->ranges().last().last.index inOtherPane:NO];
+		[self goToDefinitionAtIndex:documentView->ranges().last().last.index inOtherPane:NO notFound:@"No definition found."];
 }
 
-// Goes to the definition or implementation, or shows a menu if there are several.
+- (void)lspGoToDefinitionInOtherPane:(id)sender
+{
+	if(documentView)
+		[self goToDefinitionAtIndex:documentView->ranges().last().last.index inOtherPane:YES notFound:@"No definition found."];
+}
+
+- (void)lspGoToImplementation:(id)sender
+{
+	OakDocument* doc = self.document;
+	if(!documentView || !doc)
+		return;
+
+	size_t const index = documentView->ranges().last().last.index;
+	lsp_position_t pos = lspPosition(*documentView, index);
+	[[LSPManager sharedManager] flushPendingChangesForDocument:doc];
+
+	__weak OakTextView* weakSelf = self;
+	[[LSPManager sharedManager] requestImplementationsForDocument:doc line:pos.line character:pos.character completion:^(NSArray<NSDictionary*>* implementations) {
+		OakTextView* strongSelf = weakSelf;
+		if(strongSelf.window && strongSelf.document == doc)
+			[strongSelf showDefinitions:@[ ] implementations:implementations fromLine:pos.line atIndex:index inOtherPane:NO notFound:@"No implementation found."];
+	}];
+}
+
 - (void)goToDefinitionAtIndex:(size_t)index inOtherPane:(BOOL)otherPane
+{
+	[self goToDefinitionAtIndex:index inOtherPane:otherPane notFound:nil];
+}
+
+// Definitions include implementations. A click passes no notFound message, as it
+// may be on anything.
+- (void)goToDefinitionAtIndex:(size_t)index inOtherPane:(BOOL)otherPane notFound:(NSString*)message
 {
 	OakDocument* doc = self.document;
 	if(!documentView || !doc)
@@ -75,17 +105,21 @@
 	__weak OakTextView* weakSelf = self;
 	[[LSPManager sharedManager] requestDefinitionsAndImplementationsForDocument:doc line:pos.line character:pos.character completion:^(NSArray<NSDictionary*>* definitions, NSArray<NSDictionary*>* implementations) {
 		OakTextView* strongSelf = weakSelf;
-		if(!strongSelf || !strongSelf.window || strongSelf.document != doc)
-			return;
-
-		NSArray<NSDictionary*>* candidates = [strongSelf definitionCandidates:[definitions arrayByAddingObjectsFromArray:implementations] fromLine:pos.line];
-		if(candidates.count == 0)
-			NSLog(@"[LSP] No definition found");
-		else if(candidates.count == 1)
-			[strongSelf showDefinition:candidates.firstObject inOtherPane:otherPane];
-		else
-			[strongSelf showDefinitionMenuForLocations:candidates implementations:implementations atIndex:index inOtherPane:otherPane];
+		if(strongSelf.window && strongSelf.document == doc)
+			[strongSelf showDefinitions:definitions implementations:implementations fromLine:pos.line atIndex:index inOtherPane:otherPane notFound:message];
 	}];
+}
+
+// Goes to the only place there is, or shows a menu if there are several.
+- (void)showDefinitions:(NSArray<NSDictionary*>*)definitions implementations:(NSArray<NSDictionary*>*)implementations fromLine:(NSUInteger)line atIndex:(size_t)index inOtherPane:(BOOL)otherPane notFound:(NSString*)message
+{
+	NSArray<NSDictionary*>* candidates = [self definitionCandidates:[definitions arrayByAddingObjectsFromArray:implementations] fromLine:line];
+	if(candidates.count > 1)
+		[self showDefinitionMenuForLocations:candidates implementations:implementations atIndex:index inOtherPane:otherPane];
+	else if(candidates.count == 1)
+		[self showDefinition:candidates.firstObject inOtherPane:otherPane];
+	else if(message)
+		[self showToolTip:message];
 }
 
 - (void)showDefinition:(NSDictionary*)location inOtherPane:(BOOL)otherPane
@@ -151,11 +185,63 @@
 	[self showDefinition:sender.representedObject[@"location"] inOtherPane:[sender.representedObject[@"inOtherPane"] boolValue]];
 }
 
+// =======================
+// = Symbol Context Menu =
+// =======================
+
+// The symbol part of the context menu, after Xcode’s. The commands act at the
+// caret. Unsupported ones are disabled by validateMenuItem:.
+- (NSArray<NSMenuItem*>*)symbolMenuItems
+{
+	static struct { NSString* title; SEL action; } const items[] =
+	{
+		{ @"Jump to Definition",               @selector(lspGoToDefinition:)            },
+		{ @"Jump to Definition in Other Pane", @selector(lspGoToDefinitionInOtherPane:) },
+		{ @"Jump to Implementation",           @selector(lspGoToImplementation:)        },
+		{ nil,                                 nil                                      },
+		{ @"Find References",                  @selector(lspFindReferences:)            },
+		{ @"Show Callers",                     @selector(lspShowCallers:)               },
+		{ @"Show Quick Help",                  @selector(lspShowHoverInfo:)             },
+		{ nil,                                 nil                                      },
+	};
+
+	NSMutableArray<NSMenuItem*>* res = [NSMutableArray array];
+	for(auto const& item : items)
+	{
+		[res addObject:item.title ? [[NSMenuItem alloc] initWithTitle:item.title action:item.action keyEquivalent:@""] : NSMenuItem.separatorItem];
+		res.lastObject.target = item.title ? self : nil;
+	}
+
+	NSMenu* refactorMenu = [[NSMenu alloc] initWithTitle:@"Refactor"];
+	[refactorMenu addItemWithTitle:@"Rename…" action:@selector(lspRename:) keyEquivalent:@""].target = self;
+	[refactorMenu addItemWithTitle:@"Code Actions…" action:@selector(lspCodeActions:) keyEquivalent:@""].target = self;
+
+	NSMenuItem* refactorItem = [[NSMenuItem alloc] initWithTitle:@"Refactor" action:nil keyEquivalent:@""];
+	refactorItem.submenu = refactorMenu;
+	[res addObjectsFromArray:@[ refactorItem, NSMenuItem.separatorItem ]];
+	return res;
+}
+
 // ==================
 // = LSP References =
 // ==================
 
 - (void)lspFindReferences:(id)sender
+{
+	[self showUsesWithRequest:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
+		[[LSPManager sharedManager] requestReferencesForDocument:doc line:pos.line character:pos.character completion:completion];
+	} notFound:@"No references found."];
+}
+
+- (void)lspShowCallers:(id)sender
+{
+	[self showUsesWithRequest:^(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)) {
+		[[LSPManager sharedManager] requestCallersForDocument:doc line:pos.line character:pos.character completion:completion];
+	} notFound:@"No callers found."];
+}
+
+// Goes to the only use of the symbol at the caret, or lists them in a panel.
+- (void)showUsesWithRequest:(void(^)(OakDocument* doc, lsp_position_t pos, void(^completion)(NSArray<NSDictionary*>*)))request notFound:(NSString*)message
 {
 	if(!documentView)
 		return;
@@ -181,19 +267,13 @@
 	[[LSPManager sharedManager] flushPendingChangesForDocument:doc];
 
 	__weak OakTextView* weakSelf = self;
-	[[LSPManager sharedManager] requestReferencesForDocument:doc
-		line:pos.line
-		character:pos.character
-		completion:^(NSArray<NSDictionary*>* locations) {
+	request(doc, pos, ^(NSArray<NSDictionary*>* locations) {
 			OakTextView* strongSelf = weakSelf;
 			if(!strongSelf)
 				return;
 
 			if(locations.count == 0)
-			{
-				NSBeep();
-				return;
-			}
+				return [strongSelf showToolTip:message];
 
 			if(locations.count == 1)
 			{
@@ -262,7 +342,7 @@
 			}
 
 			[strongSelf->_lspReferencesPanel showIn:strongSelf items:items symbol:symbolName ?: @"symbol"];
-		}];
+		});
 }
 
 - (void)referencesPanel:(OakReferencesPanel*)panel didSelectItem:(OakReferenceItem*)item
