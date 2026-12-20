@@ -399,7 +399,8 @@ namespace ng
 		if(rowIter->value.layout(_theme, effective_soft_wrap(rowIter), effective_wrap_column(), *_metrics, CGRectZero, _buffer, rowIter->offset._length))
 		{
 			bool didUpdateHeight = update_row(rowIter);
-			if(_refresh_counter)
+			// Rows are laid out lazily, often outside a refresh cycle (drawing, coordinate lookups). A new height moves everything below the row, so that damage must always be recorded.
+			if(_refresh_counter || didUpdateHeight)
 			{
 				CGRect lineRect = full_width(rect_for(rowIter));
 				_dirty_rects.push_back(full_width(didUpdateHeight ? full_height(lineRect) : lineRect));
@@ -618,6 +619,20 @@ namespace ng
 			res.swap(_dirty_rects);
 		}
 		--_refresh_counter;
+		return res;
+	}
+
+	std::vector<CGRect> layout_t::prepare_to_draw (CGRect visibleRect, ng::ranges_t const& selection, ng::ranges_t const& highlightRanges)
+	{
+		// Drawing looks up these rectangles, which lays out the rows involved, even those outside the visible rectangle.
+		rects_for_ranges(selection);
+		for(auto const& range : highlightRanges)
+			rect_for_range(range.min().index, range.max().index);
+		update_metrics(visibleRect);
+
+		std::vector<CGRect> res;
+		if(_refresh_counter == 0) // Otherwise end_refresh_cycle() returns the damage
+			res.swap(_dirty_rects);
 		return res;
 	}
 

@@ -314,6 +314,18 @@ NSNotificationName const OakTextViewThemeDidChangeNotification = @"OakTextViewTh
 }
 @end
 
+static NSView* find_gutter_view (NSView* view)
+{
+	for(NSView* candidate in [view subviews])
+	{
+		if([candidate isKindOfClass:NSClassFromString(@"GutterView")])
+			return candidate;
+		else if(NSView* res = find_gutter_view(candidate))
+			return res;
+	}
+	return nil;
+}
+
 @implementation OakTextView
 // =================================
 // = OakTextView Delegate Wrappers =
@@ -876,6 +888,48 @@ doScroll:
 	_links.reset();
 }
 
+// Resize to fit the layout and redisplay the damaged parts of both text and gutter.
+- (void)applyLayoutDamage:(std::vector<CGRect> const&)damagedRects
+{
+	NSRect r = [[self enclosingScrollView] documentVisibleRect];
+	CGFloat extraH = [self hasGhostText] ? [self ghostTextExtraHeight] : 0;
+	NSSize newSize = NSMakeSize(std::max(NSWidth(r), documentView->width()), std::max(NSHeight(r), documentView->height() + extraH));
+	if(!NSEqualSizes([self frame].size, newSize))
+		[self setFrameSize:newSize];
+
+	NSView* gutterView = damagedRects.empty() ? nil : find_gutter_view([[self enclosingScrollView] superview]);
+	for(NSRect rect : damagedRects)
+	{
+		rect.size.height += extraH; // Text below the caret is drawn shifted down by this amount
+		[self setNeedsDisplayInRect:rect];
+		if(gutterView)
+			[gutterView setNeedsDisplayInRect:NSMakeRect(0, NSMinY(rect), NSWidth([gutterView frame]), NSHeight(rect))];
+	}
+}
+
+// Rows are laid out when they first become visible, which can change their
+// height and thereby move text that is already on screen. This is the last
+// point where we can invalidate that text so it is redrawn in the same pass.
+- (void)viewWillDraw
+{
+	if(documentView && self.theme)
+	{
+		auto const selection = merge(documentView->ranges(), [self markedRanges]);
+		for(size_t i = 0; i < 3; ++i) // Resizing may scroll us to rows without layout
+		{
+			NSRect const visibleRect = [self visibleRect];
+			auto const damagedRects = documentView->prepare_to_draw(visibleRect, selection, _liveSearchRanges);
+			if(damagedRects.empty())
+				break;
+
+			[self applyLayoutDamage:damagedRects];
+			if(NSEqualRects(visibleRect, [self visibleRect]))
+				break;
+		}
+	}
+	[super viewWillDraw];
+}
+
 - (void)drawRect:(NSRect)aRect
 {
 	if(!documentView || !self.theme)
@@ -985,6 +1039,15 @@ doScroll:
 			NSBezierPath* roundedRect = [NSBezierPath bezierPathWithRoundedRect:highlightRect xRadius:3.0 yRadius:3.0];
 			[roundedRect fill];
 		}
+	}
+
+	// AppKit may draw outside the visible rectangle and thus lay out rows that viewWillDraw did not.
+	if(documentView->has_damage())
+	{
+		__weak OakTextView* weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[weakSelf setNeedsDisplay:YES];
+		});
 	}
 }
 

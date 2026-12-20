@@ -235,6 +235,8 @@ struct document_view_t : ng::buffer_api_t
 	CGFloat height () const { return _layout->height(); }
 	void begin_refresh_cycle (ng::ranges_t const& selection, ng::ranges_t const& highlightRanges = ng::ranges_t()) { _layout->begin_refresh_cycle(selection, highlightRanges); }
 	std::vector<CGRect> end_refresh_cycle (ng::ranges_t const& selection, CGRect visibleRect, ng::ranges_t const& highlightRanges = ng::ranges_t()) { return _layout->end_refresh_cycle(selection, visibleRect, highlightRanges); }
+	std::vector<CGRect> prepare_to_draw (CGRect visibleRect, ng::ranges_t const& selection, ng::ranges_t const& highlightRanges) { return _layout->prepare_to_draw(visibleRect, selection, highlightRanges); }
+	bool has_damage () const { return _layout->has_damage(); }
 	void did_update_scopes (size_t from, size_t to) { _layout->did_update_scopes(from, to); }
 	size_t softline_for_index (ng::index_t const& index) const { return _layout->softline_for_index(index); }
 	ng::range_t range_for_softline (size_t softline) const { return _layout->range_for_softline(softline); }
@@ -434,6 +436,10 @@ struct diagnostic_banner_t
 - (void)lspComplete:(id)sender;
 - (void)ensureCompletionPopup;
 - (NSPoint)caretPointForCompletionPopup;
+@end
+
+@interface OakTextView (Damage)
+- (void)applyLayoutDamage:(std::vector<CGRect> const&)damagedRects;
 @end
 
 @interface OakTextView (Hover)
