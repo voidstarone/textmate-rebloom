@@ -72,7 +72,7 @@ static void CreateExtension (test::jail_t& jail)
 		R"JSON("onEnterRules": [)JSON"
 		R"JSON({ "beforeText": "^\\s*///", "action": { "indent": "none", "appendText": "/// " } },)JSON"
 		R"JSON({ "beforeText": { "pattern": "^begin$", "flags": "i" }, "afterText": { "pattern": "^end[\\w-.]*" }, "previousLineText": null, "action": { "indent": "indentOutdent", "removeText": 1 } },)JSON"
-		R"JSON({ "beforeText": "x", "afterText": "(?<=a+)b", "action": { "indent": "none" } },)JSON" // not valid, and without it the rule would always apply
+		R"JSON({ "beforeText": "x", "afterText": "[a", "action": { "indent": "none" } },)JSON" // not valid, and without it the rule would always apply
 		R"JSON({ "beforeText": "(", "action": { "indent": "none" } }, { "action": { "indent": "none" } }, { "beforeText": "x", "action": { "indent": "up" } }, { "beforeText": "x" }, 3)JSON"
 		R"JSON(])JSON"
 		R"JSON(})JSON");
