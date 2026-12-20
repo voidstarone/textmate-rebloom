@@ -7,10 +7,12 @@
 #import <OakFoundation/NSString Additions.h>
 #import <OakFoundation/OakStringListTransformer.h>
 #import <MenuBuilder/MenuBuilder.h>
+#import <IconTheme/IconThemeManager.h>
 
 @interface ProjectsPreferences ()
 {
 	NSPopUpButton* fileBrowserPathPopUp;
+	NSPopUpButton* fileIconsPopUp;
 }
 @end
 
@@ -118,9 +120,37 @@
 	[menu addItemWithTitle:@"Other…" action:@selector(selectOtherFileBrowserPath:) keyEquivalent:@""];
 }
 
+- (void)takeFileIconsFrom:(id)sender
+{
+	IconThemeManager.sharedInstance.selectedThemeIdentifier = [sender representedObject];
+}
+
+- (void)updateFileIconsPopUp:(NSNotification*)aNotification
+{
+	NSMenu* menu = fileIconsPopUp.menu;
+	[menu removeAllItems];
+
+	[menu addItemWithTitle:@"Default" action:@selector(takeFileIconsFrom:) keyEquivalent:@""].target = self;
+	[fileIconsPopUp selectItemAtIndex:0];
+
+	NSString* selected = IconThemeManager.sharedInstance.selectedThemeIdentifier;
+	for(IconThemeInfo* theme in IconThemeManager.sharedInstance.themes)
+	{
+		if(menu.numberOfItems == 1)
+			[menu addItem:[NSMenuItem separatorItem]];
+
+		NSMenuItem* item = [menu addItemWithTitle:theme.name action:@selector(takeFileIconsFrom:) keyEquivalent:@""];
+		item.target            = self;
+		item.representedObject = theme.identifier;
+		if([theme.identifier isEqualToString:selected])
+			[fileIconsPopUp selectItem:item];
+	}
+}
+
 - (void)loadView
 {
 	NSPopUpButton* fileBrowserLocationPopUp            = OakCreatePopUpButton();
+	NSPopUpButton* fileIconsPopUpButton                = OakCreatePopUpButton();
 	NSButton* foldersOnTopCheckBox                     = OakCreateCheckBox(@"Folders on top");
 	NSButton* showLinksAsExpandableCheckBox            = OakCreateCheckBox(@"Show links as expandable");
 	NSButton* openFilesOnSingleClickCheckBox           = OakCreateCheckBox(@"Open files on single click");
@@ -154,6 +184,7 @@
 
 	NSGridView* gridView = [NSGridView gridViewWithViews:@[
 		@[ OakCreateLabel(@"File browser location:"),  fileBrowserLocationPopUp                 ],
+		@[ OakCreateLabel(@"File icons:"),             fileIconsPopUpButton                     ],
 		@[ NSGridCell.emptyContentView,                foldersOnTopCheckBox                     ],
 		@[ NSGridCell.emptyContentView,                showLinksAsExpandableCheckBox            ],
 		@[ NSGridCell.emptyContentView,                openFilesOnSingleClickCheckBox           ],
@@ -173,17 +204,21 @@
 		@[ OakCreateLabel(@"Show command output:"),    showCommandOutputPopUp                   ],
 	]];
 
-	for(NSView* popUpButton in @[ fileBrowserPositionPopUp, showCommandOutputPopUp ])
+	for(NSView* popUpButton in @[ fileIconsPopUpButton, fileBrowserPositionPopUp, showCommandOutputPopUp ])
 		[popUpButton.widthAnchor constraintEqualToAnchor:fileBrowserLocationPopUp.widthAnchor].active = YES;
 
 	[excludeFilesTextField.widthAnchor constraintEqualToConstant:360].active = YES;
 	for(NSView* textField in @[ includeFilesTextField, nonTextFilesTextField ])
 		[textField.widthAnchor constraintEqualToAnchor:excludeFilesTextField.widthAnchor].active = YES;
 
-	self.view = OakSetupGridViewWithSeparators(gridView, { 5, 8, 12, 16 });
+	self.view = OakSetupGridViewWithSeparators(gridView, { 6, 9, 13, 17 });
 
 	fileBrowserPathPopUp = fileBrowserLocationPopUp;
 	[self updatePathPopUp];
+
+	fileIconsPopUp = fileIconsPopUpButton;
+	[self updateFileIconsPopUp:nil];
+	[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateFileIconsPopUp:) name:IconThemesDidChangeNotification object:nil];
 
 	[foldersOnTopCheckBox                     bind:NSValueBinding       toObject:self withKeyPath:@"foldersOnTop"                 options:nil];
 	[showLinksAsExpandableCheckBox            bind:NSValueBinding       toObject:self withKeyPath:@"allowExpandingLinks"          options:nil];

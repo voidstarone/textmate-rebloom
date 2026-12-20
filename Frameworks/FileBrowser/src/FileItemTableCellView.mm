@@ -75,6 +75,7 @@ static void* kObjectValueURLObserverContext = &kObjectValueURLObserverContext;
 @interface FileItemTableCellView () <NSTextFieldDelegate>
 @property (nonatomic) FileItemFinderTagsView* finderTagsView;
 @property (nonatomic) TMFileReference* fileReference;
+@property (nonatomic, readonly) NSImage* fileIcon;
 @end
 
 @implementation FileItemTableCellView
@@ -117,7 +118,7 @@ static void* kObjectValueURLObserverContext = &kObjectValueURLObserverContext;
 		[stackView.topAnchor      constraintEqualToAnchor:self.topAnchor      constant: 0].active = YES;
 		[stackView.bottomAnchor   constraintEqualToAnchor:self.bottomAnchor   constant: 0].active = YES;
 
-		[_openButton bind:NSImageBinding      toObject:self withKeyPath:@"fileReference.icon"                options:nil];
+		[_openButton bind:NSImageBinding      toObject:self withKeyPath:@"fileIcon"                          options:nil];
 		[textField bind:NSValueBinding        toObject:self withKeyPath:@"objectValue.editingAndDisplayName" options:nil];
 		[textField bind:NSEditableBinding     toObject:self withKeyPath:@"objectValue.canRename"             options:nil];
 		[textField bind:NSToolTipBinding      toObject:self withKeyPath:@"objectValue.toolTip"               options:nil];
@@ -130,6 +131,26 @@ static void* kObjectValueURLObserverContext = &kObjectValueURLObserverContext;
 		[self addObserver:self forKeyPath:@"objectValue.URL" options:NSKeyValueObservingOptionNew context:kObjectValueURLObserverContext];
 	}
 	return self;
+}
+
++ (NSSet*)keyPathsForValuesAffectingFileIcon
+{
+	return [NSSet setWithObjects:@"fileReference.image", @"fileReference.modified", @"expanded", @"objectValue.symbolicLink", @"objectValue.linkToDirectory", @"objectValue.package", @"objectValue.linkToPackage", nil];
+}
+
+- (NSImage*)fileIcon
+{
+	FileItem* item = [self.objectValue isKindOfClass:[FileItem class]] ? self.objectValue : nil;
+	TMFileTraits traits = 0;
+	if(item.isDirectory || item.isLinkToDirectory)
+		traits |= TMFileTraitDirectory;
+	if(item.isPackage || item.isLinkToPackage)
+		traits |= TMFileTraitPackage;
+	if(item.isSymbolicLink)
+		traits |= TMFileTraitSymbolicLink;
+	if(self.isExpanded)
+		traits |= TMFileTraitExpanded;
+	return [self.fileReference iconWithTraits:traits];
 }
 
 - (void)setBackgroundStyle:(NSBackgroundStyle)newBackgroundStyle

@@ -2,13 +2,18 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 NSNotificationName const TMURLWillCloseNotification = @"TMURLWillCloseNotification";
+NSNotificationName const TMFileIconsDidChangeNotification = @"TMFileIconsDidChangeNotification";
+
+static id<TMFileIconProvider> IconProvider;
 
 @interface TMFileReference ()
 {
 	NSUInteger _openCount;
 	NSUInteger _modifiedCount;
+	NSImage* _fixedImage;
 	NSImage* _image;
-	NSImage* _icon;
+	NSImage* _standardImage; // without icon provider
+	NSMutableDictionary<NSNumber*, NSImage*>* _imagesForTraits;
 }
 @property (nonatomic, readonly) NSURL* URL;
 @end
@@ -16,15 +21,40 @@ NSNotificationName const TMURLWillCloseNotification = @"TMURLWillCloseNotificati
 @implementation TMFileReference
 + (NSSet*)keyPathsForValuesAffectingIcon { return [NSSet setWithObjects:@"image", @"modified", nil]; }
 
++ (NSMapTable<NSURL*, TMFileReference*>*)mapTable
+{
+	static NSMapTable<NSURL*, TMFileReference*>* mapTable = [NSMapTable strongToWeakObjectsMapTable];
+	return mapTable;
+}
+
++ (id<TMFileIconProvider>)iconProvider
+{
+	return IconProvider;
+}
+
++ (void)setIconProvider:(id<TMFileIconProvider>)newIconProvider
+{
+	NSAssert(NSThread.isMainThread, @"This method must be called on main thread");
+
+	IconProvider = newIconProvider;
+	for(TMFileReference* fileReference in [self mapTable].objectEnumerator.allObjects)
+		[fileReference discardImages];
+	[NSNotificationCenter.defaultCenter postNotificationName:TMFileIconsDidChangeNotification object:self];
+}
+
++ (NSImage*)genericFileImage
+{
+	return IconProvider.genericFileImage ?: [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
+}
+
 + (TMFileReference*)fileReferenceWithURL:(NSURL*)url
 {
 	NSAssert(NSThread.isMainThread, @"This method must be called on main thread");
 
-	static NSMapTable<NSURL*, TMFileReference*>* _mapTable = [NSMapTable strongToWeakObjectsMapTable];
-
 	if(!url)
 		return nil;
 
+	NSMapTable<NSURL*, TMFileReference*>* _mapTable = [self mapTable];
 	TMFileReference* bindingProxy = [_mapTable objectForKey:url.absoluteURL];
 	if(!bindingProxy)
 	{
@@ -56,7 +86,7 @@ NSNotificationName const TMURLWillCloseNotification = @"TMURLWillCloseNotificati
 - (instancetype)initWithImage:(NSImage*)image
 {
 	if(self = [super init])
-		_image = image;
+		_fixedImage = image;
 	return self;
 }
 
@@ -82,7 +112,16 @@ NSNotificationName const TMURLWillCloseNotification = @"TMURLWillCloseNotificati
 
 - (NSImage*)icon
 {
-	NSImage* res = self.image;
+	return [self iconForImage:self.image];
+}
+
+- (NSImage*)iconWithTraits:(TMFileTraits)traits
+{
+	return [self iconForImage:[self imageWithTraits:traits]];
+}
+
+- (NSImage*)iconForImage:(NSImage*)res
+{
 	return self.isModified ? [NSImage imageWithSize:res.size flipped:NO drawingHandler:^BOOL(NSRect dstRect){
 		[res drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:0.4];
 		return YES;
@@ -138,10 +177,17 @@ NSNotificationName const TMURLWillCloseNotification = @"TMURLWillCloseNotificati
 		return;
 	_SCMStatus = newSCMStatus;
 
-	if(_image)
+	[self discardImages];
+}
+
+- (void)discardImages
+{
+	if(_image || _standardImage || _imagesForTraits)
 	{
 		[self willChangeValueForKey:@"image"];
-		_image = nil;
+		_image           = nil;
+		_standardImage   = nil;
+		_imagesForTraits = nil;
 		[self didChangeValueForKey:@"image"];
 	}
 }
@@ -163,113 +209,180 @@ static NSImage* ImageNamed (NSString* imageName)
 	}
 }
 
-- (NSImage*)image
+static NSImage* AliasBadge ()
 {
-	static NSDictionary* customBindings;
-	static dispatch_once_t onceToken = 0;
+	static NSImage* const badge = []() -> NSImage* {
+		NSImage* res;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		IconRef iconRef;
+		if(GetIconRef(kOnSystemDisk, kSystemIconsCreator, kAliasBadgeIcon, &iconRef) == noErr)
+		{
+			res = [[NSImage alloc] initWithIconRef:iconRef];
+			ReleaseIconRef(iconRef);
+		}
+#pragma clang diagnostic pop
+		return res;
+	}();
+	return badge;
+}
 
-	dispatch_once(&onceToken, ^{
+static NSImage* SCMBadge (scm::status::type scmStatus)
+{
+	switch(scmStatus)
+	{
+		case scm::status::conflicted:   return ImageNamed(@"scm-badge-conflicted");
+		case scm::status::modified:     return ImageNamed(@"scm-badge-modified");
+		case scm::status::added:        return ImageNamed(@"scm-badge-added");
+		case scm::status::deleted:      return ImageNamed(@"scm-badge-deleted");
+		case scm::status::unversioned:  return ImageNamed(@"scm-badge-unversioned");
+		case scm::status::mixed:        return ImageNamed(@"scm-badge-mixed");
+		default:                        return nil;
+	}
+}
+
+static BOOL IsSymbolicLink (NSURL* url)
+{
+	NSError* error;
+	NSURLFileResourceType type;
+	if([url getResourceValue:&type forKey:NSURLFileResourceTypeKey error:&error])
+		return [type isEqual:NSURLFileResourceTypeSymbolicLink];
+	os_log_error(OS_LOG_DEFAULT, "No NSURLFileResourceTypeKey for %{public}@: %{public}@", url.path.stringByAbbreviatingWithTildeInPath, error);
+	return NO;
+}
+
+static NSImage* CustomImageForURL (NSURL* url)
+{
+	static NSDictionary* const customBindings = []{
 		NSMutableDictionary* res = [NSMutableDictionary dictionary];
 		NSDictionary* dict = [NSDictionary dictionaryWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"DocumentTypes/bindings" ofType:@"plist"]];
 		[dict enumerateKeysAndObjectsUsingBlock:^(NSString* file, NSArray<NSString*>* extensions, BOOL* stop){
 			for(NSString* extension in extensions)
 				res[extension.lowercaseString] = file;
 		}];
-		customBindings = [res copy];
-	});
+		return [res copy];
+	}();
+
+	NSString* pathName  = url.lastPathComponent.lowercaseString;
+	NSString* imageName = customBindings[pathName];
+
+	NSRange range = [pathName rangeOfString:@"."];
+	if(range.location != NSNotFound)
+	{
+		imageName = customBindings[[pathName substringFromIndex:NSMaxRange(range)]];
+		imageName = imageName ?: customBindings[pathName.pathExtension];
+	}
+	return ImageNamed(imageName);
+}
+
+// Accesses the disk. The link badge is only needed when it isn’t part of the image.
+static NSImage* StandardImageForURL (NSURL* url, scm::status::type scmStatus, BOOL* needsLinkBadge)
+{
+	if(scmStatus == scm::status::deleted)
+		return [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
+
+	if(url.isFileURL)
+	{
+		NSImage* image = url.hasDirectoryPath ? nil : CustomImageForURL(url);
+		if(image)
+		{
+			*needsLinkBadge = IsSymbolicLink(url);
+			return image;
+		}
+
+		NSError* error;
+		if(![url getResourceValue:&image forKey:NSURLEffectiveIconKey error:&error])
+			os_log_error(OS_LOG_DEFAULT, "No NSURLEffectiveIconKey for %{public}@: %{public}@", url, error);
+		return image;
+	}
+
+	if([url.scheme isEqualToString:@"computer"])
+		return [NSImage imageNamed:NSImageNameComputer];
+	return [NSWorkspace.sharedWorkspace iconForContentType:url.hasDirectoryPath ? UTTypeFolder : UTTypeData];
+}
+
+// The system’s badge fills small icons, and those of themes are often just thin lines
+static NSRect RectForLinkBadge (NSRect rect, BOOL isSmall)
+{
+	return isSmall ? NSMakeRect(NSMinX(rect), NSMinY(rect), round(NSWidth(rect)*0.6), round(NSHeight(rect)*0.6)) : rect;
+}
+
+static NSImage* ImageWithBadges (scm::status::type scmStatus, BOOL hasSmallLinkBadge, NSImage*(^imageHandler)(BOOL* needsLinkBadge))
+{
+	return [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect dstRect){
+		BOOL needsLinkBadge = NO;
+		NSImage* image = imageHandler(&needsLinkBadge);
+		if(!image)
+			return NO;
+
+		[image drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+		[SCMBadge(scmStatus) drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+		if(needsLinkBadge)
+			[AliasBadge() drawInRect:RectForLinkBadge(dstRect, hasSmallLinkBadge) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+		return YES;
+	}];
+}
+
+- (NSImage*)standardImage
+{
+	if(!_standardImage)
+	{
+		NSURL* url                  = _URL;
+		scm::status::type scmStatus = _SCMStatus;
+		_standardImage = ImageWithBadges(scmStatus, NO, ^NSImage*(BOOL* needsLinkBadge){
+			return StandardImageForURL(url, scmStatus, needsLinkBadge);
+		});
+	}
+	return _standardImage;
+}
+
+- (NSImage*)image
+{
+	if(_fixedImage)
+		return _fixedImage;
 
 	if(!_image)
 	{
 		NSURL* url                  = _URL;
 		scm::status::type scmStatus = _SCMStatus;
-
-		_image = [NSImage imageWithSize:NSMakeSize(16, 16) flipped:NO drawingHandler:^BOOL(NSRect dstRect){
-			BOOL drawLinkBadge = NO;
-
-			NSImage* image;
-			if(scmStatus == scm::status::deleted)
-			{
-				image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
-			}
-			else if(url.isFileURL)
-			{
-				NSError* error;
-				if(!url.hasDirectoryPath)
-				{
-					NSString* pathName  = url.lastPathComponent.lowercaseString;
-					NSString* imageName = customBindings[pathName];
-
-					NSRange range = [pathName rangeOfString:@"."];
-					if(range.location != NSNotFound)
-					{
-						imageName = customBindings[[pathName substringFromIndex:NSMaxRange(range)]];
-						imageName = imageName ?: customBindings[pathName.pathExtension];
-					}
-
-					if(image = ImageNamed(imageName))
-					{
-						NSURLFileResourceType type;
-						if([url getResourceValue:&type forKey:NSURLFileResourceTypeKey error:&error])
-								drawLinkBadge = [type isEqual:NSURLFileResourceTypeSymbolicLink];
-						else	os_log_error(OS_LOG_DEFAULT, "No NSURLFileResourceTypeKey for %{public}@: %{public}@", url.path.stringByAbbreviatingWithTildeInPath, error);
-					}
-				}
-
-				if(!image)
-				{
-					if(![url getResourceValue:&image forKey:NSURLEffectiveIconKey error:&error])
-					{
-						os_log_error(OS_LOG_DEFAULT, "No NSURLEffectiveIconKey for %{public}@: %{public}@", url, error);
-						return NO;
-					}
-				}
-			}
-			else
-			{
-				if([url.scheme isEqualToString:@"computer"])
-					image = [NSImage imageNamed:NSImageNameComputer];
-				else if(url.hasDirectoryPath)
-					image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
-				else
-					image = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeData];
-			}
-
-			[image drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
-
-			if(scmStatus != scm::status::none)
-			{
-				NSImage* badge;
-				switch(scmStatus)
-				{
-					case scm::status::conflicted:   badge = ImageNamed(@"scm-badge-conflicted");  break;
-					case scm::status::modified:     badge = ImageNamed(@"scm-badge-modified");    break;
-					case scm::status::added:        badge = ImageNamed(@"scm-badge-added");       break;
-					case scm::status::deleted:      badge = ImageNamed(@"scm-badge-deleted");     break;
-					case scm::status::unversioned:  badge = ImageNamed(@"scm-badge-unversioned"); break;
-					case scm::status::mixed:        badge = ImageNamed(@"scm-badge-mixed");       break;
-				}
-
-				if(badge)
-					[badge drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
-			}
-
-			if(drawLinkBadge)
-			{
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-				IconRef iconRef;
-				if(GetIconRef(kOnSystemDisk, kSystemIconsCreator, kAliasBadgeIcon, &iconRef) == noErr)
-				{
-					NSImage* badge = [[NSImage alloc] initWithIconRef:iconRef];
-					[badge drawInRect:dstRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
-					ReleaseIconRef(iconRef);
-				}
-#pragma clang diagnostic pop
-			}
-
-			return YES;
-		}];
+		if(NSImage* image = [IconProvider imageForURL:url traits:url.hasDirectoryPath ? TMFileTraitDirectory : 0])
+		{
+			BOOL mayBeLink = url.isFileURL && !url.hasDirectoryPath && scmStatus != scm::status::deleted;
+			_image = ImageWithBadges(scmStatus, YES, ^NSImage*(BOOL* needsLinkBadge){
+				*needsLinkBadge = mayBeLink && IsSymbolicLink(url);
+				return image;
+			});
+		}
+		else
+		{
+			_image = self.standardImage;
+		}
 	}
 	return _image;
+}
+
+- (NSImage*)imageWithTraits:(TMFileTraits)traits
+{
+	if(_fixedImage || !IconProvider)
+		return self.image;
+
+	NSImage* res = _imagesForTraits[@(traits)];
+	if(!res)
+	{
+		if(NSImage* image = [IconProvider imageForURL:_URL traits:traits])
+		{
+			res = ImageWithBadges(_SCMStatus, YES, ^NSImage*(BOOL* needsLinkBadge){
+				*needsLinkBadge = traits & TMFileTraitSymbolicLink ? YES : NO;
+				return image;
+			});
+		}
+		else
+		{
+			res = self.standardImage; // not self.image, as the provider would be asked again without the traits
+		}
+		_imagesForTraits = _imagesForTraits ?: [NSMutableDictionary dictionary];
+		_imagesForTraits[@(traits)] = res;
+	}
+	return res;
 }
 @end

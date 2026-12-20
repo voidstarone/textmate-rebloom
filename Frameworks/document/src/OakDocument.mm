@@ -179,6 +179,7 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 	__weak OakDocumentEditor* _activeDocumentEditor;
 	scm::status::type _scmStatus;
 	NSImage* _icon;
+	BOOL _observesFileIcons;
 	BOOL _iconIsModified;
 	BOOL _iconIsOnDisk;
 	NSString* _cachedDisplayName;
@@ -1180,12 +1181,24 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 	if(!_icon || (_iconIsModified != self.isDocumentEdited || _iconIsOnDisk != self.isOnDisk))
 	{
 		self.observeSCMStatus = YES;
+		if(!_observesFileIcons)
+		{
+			_observesFileIcons = YES;
+			[NSNotificationCenter.defaultCenter addObserver:self selector:@selector(fileIconsDidChange:) name:TMFileIconsDidChangeNotification object:nil];
+		}
 		NSString* path = _virtualPath ?: _path;
 		_icon = CreateIconImageForURL(path ? [NSURL fileURLWithPath:path isDirectory:NO] : nil, self.isDocumentEdited, !self.isOnDisk, NO, NO, _scmStatus);
 		_iconIsModified = self.isDocumentEdited;
 		_iconIsOnDisk   = self.isOnDisk;
 	}
 	return _icon;
+}
+
+- (void)fileIconsDidChange:(NSNotification*)aNotification
+{
+	[self willChangeValueForKey:@"icon"];
+	_icon = nil;
+	[self didChangeValueForKey:@"icon"];
 }
 
 - (void)markDocumentSaved
