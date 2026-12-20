@@ -9,15 +9,12 @@ extern NSString* const LanguageChoicesDidChangeNotification;
 @interface LanguageChoices : NSObject
 @property (class, readonly) LanguageChoices* sharedInstance;
 
-// Applies what is stored. To be called before the bundle index is first loaded.
+// Applies what is stored, and from then on records which parsers are in use: one
+// that arrives later, also while not running, does not take over. To be called before the bundle index is first loaded.
 - (void)activate;
 
 // The language’s only parser, nil for none.
 - (void)setParser:(bundles::item_ptr const&)parser forLanguage:(std::string const&)identifier;
 // Switches several parts of a bundle at once.
 - (void)setParts:(std::set<bundles::part_t> const&)parts ofBundle:(bundles::item_ptr const&)bundle on:(BOOL)flag forLanguage:(std::string const&)identifier;
-
-// When another bundle with a parser arrived, the one in use until then is chosen
-// explicitly, unless the user already chose. Called after the index changed.
-- (void)keepParsersInUse;
 @end

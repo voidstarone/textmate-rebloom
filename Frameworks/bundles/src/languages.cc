@@ -86,6 +86,35 @@ namespace bundles
 		return res;
 	}
 
+	parsers_used_t parsers_used_from_plist (plist::dictionary_t const& plist)
+	{
+		parsers_used_t res;
+		for(auto const& [identifier, value] : plist)
+		{
+			plist::array_t const* array = plist::get<plist::array_t>(&value);
+			for(auto const& any : array ? *array : plist::array_t())
+			{
+				std::string const* uuid = plist::get<std::string>(&any);
+				if(uuid && oak::uuid_t::is_valid(*uuid))
+					res[identifier].push_back(*uuid);
+			}
+		}
+		return res;
+	}
+
+	plist::dictionary_t to_plist (parsers_used_t const& parsers)
+	{
+		plist::dictionary_t res;
+		for(auto const& [identifier, uuids] : parsers)
+		{
+			plist::array_t array;
+			for(auto const& uuid : uuids)
+				array.push_back(to_s(uuid));
+			res.emplace(identifier, array);
+		}
+		return res;
+	}
+
 	// ==========
 	// = Scopes =
 	// ==========
@@ -213,7 +242,7 @@ namespace bundles
 		}
 	}
 
-	languages_t::languages_t (std::vector<item_ptr> const& items, language_choices_t const& choices) : _items(items), _choices(choices)
+	languages_t::languages_t (std::vector<item_ptr> const& items, language_choices_t const& choices, parsers_used_t const& parsersUsed) : _items(items), _choices(choices), _parsers_used(parsersUsed)
 	{
 		setup_languages(items);
 
@@ -337,6 +366,16 @@ namespace bundles
 			}
 		}
 
+		auto used = _parsers_used.find(language.identifier);
+		for(auto const& uuid : used != _parsers_used.end() ? used->second : std::vector<oak::uuid_t>())
+		{
+			for(auto const& parser : language.parsers)
+			{
+				if(parser->uuid() == uuid && is_switchable(parser))
+					return parser;
+			}
+		}
+
 		// Of several that are enabled the last one, as query() does for other items
 		item_ptr res, fallback;
 		for(auto const& parser : language.parsers)
@@ -447,6 +486,21 @@ namespace bundles
 	{
 		std::string const selector = is_injection(item) ? item->value_for_field(kFieldGrammarInjectionSelector) : to_s(item->scope_selector());
 		return languages_for_selector(selector, item->bundle_uuid());
+	}
+
+	parsers_used_t languages_t::parsers_used () const
+	{
+		parsers_used_t res = _parsers_used;
+		for(auto const& language : _languages)
+		{
+			language_choice_t const* chosen = choice(language);
+			if(!language.parser || chosen && chosen->parser == language.parser->uuid())
+				continue;
+			auto& used = res[language.identifier];
+			if(std::find(used.begin(), used.end(), language.parser->uuid()) == used.end())
+				used.push_back(language.parser->uuid());
+		}
+		return res;
 	}
 
 	std::vector<language_plugin_t> languages_t::plugins (language_t const& language) const

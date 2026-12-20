@@ -40,11 +40,14 @@ static void initialize (CFBundleRef generatorBundle)
 		cache.load(path::join(path::home(), "Library/Caches/com.macromates.TextMate/BundlesIndex.plist"));
 
 		auto index = create_bundle_index(paths, cache);
-		bundles::set_index(index.first, index.second);
 
-		// The parsers chosen in TextMate’s settings
-		if(NSDictionary* choices = [[[NSUserDefaults alloc] initWithSuiteName:@TEXTMATE_BUNDLE_IDENTIFIER] dictionaryForKey:@"languageChoices"])
+		// Use the same parsers as TextMate, see LanguageChoices
+		NSUserDefaults* defaults = [[NSUserDefaults alloc] initWithSuiteName:@TEXTMATE_BUNDLE_IDENTIFIER];
+		if(NSDictionary* choices = [defaults dictionaryForKey:@"languageChoices"])
 			bundles::set_language_choices(bundles::language_choices_from_plist(plist::convert((__bridge CFPropertyListRef)choices)));
+		if(NSDictionary* parsers = [defaults dictionaryForKey:@"languageParsersUsed"])
+			bundles::set_parsers_used(bundles::parsers_used_from_plist(plist::convert((__bridge CFPropertyListRef)parsers)));
+		bundles::set_index(index.first, index.second);
 	});
 }
 

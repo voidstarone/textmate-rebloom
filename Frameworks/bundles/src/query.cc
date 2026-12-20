@@ -11,6 +11,7 @@ namespace bundles
 	static std::vector<item_ptr> AllItems;
 	static std::map< oak::uuid_t, std::vector<oak::uuid_t> > AllMenus;
 	static language_choices_t LanguageChoices;
+	static parsers_used_t ParsersUsed;
 	static oak::callbacks_t<callback_t, true> Callbacks;
 
 	void add_callback (callback_t* cb)    { Callbacks.add(cb); }
@@ -92,7 +93,7 @@ namespace bundles
 			{
 				std::lock_guard<std::recursive_mutex> lock(_cache_mutex);
 				if(!_languages)
-					_languages = std::make_shared<languages_t>(AllItems, LanguageChoices);
+					_languages = std::make_shared<languages_t>(AllItems, LanguageChoices, ParsersUsed);
 				return _languages;
 			}
 
@@ -229,6 +230,12 @@ namespace bundles
 		LanguageChoices = choices;
 		cache().clear();
 		Callbacks(&callback_t::bundles_did_change);
+	}
+
+	void set_parsers_used (parsers_used_t const& parsers)
+	{
+		std::lock_guard<std::recursive_mutex> lock(cache().mutex());
+		ParsersUsed = parsers;
 	}
 
 	bool is_on (item_ptr const& item, scope::context_t const& scope)

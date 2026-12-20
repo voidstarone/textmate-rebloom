@@ -6,7 +6,7 @@ using namespace bundles;
 // Several bundles, whose items have names for UUIDs
 struct fixture_t
 {
-	~fixture_t () { set_language_choices({ }); }
+	~fixture_t () { set_language_choices({ }); set_parsers_used({ }); }
 
 	item_ptr bundle (std::string const& name)
 	{
@@ -152,6 +152,42 @@ void test_parser_choice_does_not_depend_on_order ()
 	std::erase(f.items, a); // uninstalled
 	f.commit();
 	OAK_ASSERT(parser("source.foo") == c);
+}
+
+void test_parser_in_use_stays_in_use ()
+{
+	fixture_t f;
+	f.bundle("1");
+	auto a = f.grammar("A", "source.foo");
+	f.commit();
+	auto record = [](){ set_parsers_used(parsers_used_from_plist(to_plist(languages()->parsers_used()))); };
+	record();
+
+	f.bundle("2");
+	auto b = f.grammar("B", "source.foo");
+	f.commit();
+	OAK_ASSERT(parser("source.foo") == a);
+	record();
+	OAK_ASSERT_EQ(languages()->parsers_used()["source.foo"].size(), 1);
+
+	auto const all = f.items;
+	std::erase(f.items, a);
+	f.commit();
+	OAK_ASSERT(parser("source.foo") == b);
+	record();
+	f.bundle("3");
+	f.grammar("C", "source.foo");
+	f.commit();
+	OAK_ASSERT(parser("source.foo") == b);
+
+	f.items = all; // installed again
+	f.commit();
+	OAK_ASSERT(parser("source.foo") == a);
+
+	set_language_choices({ { "source.foo", { b->uuid() } } });
+	OAK_ASSERT(parser("source.foo") == b);
+	set_language_choices({ { "source.foo", { oak::uuid_t() } } });
+	OAK_ASSERT(!parser("source.foo"));
 }
 
 void test_parser_off_by_default_is_used_when_alone ()

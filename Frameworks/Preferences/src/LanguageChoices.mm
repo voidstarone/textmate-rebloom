@@ -5,10 +5,6 @@
 NSString* const LanguageChoicesDidChangeNotification = @"LanguageChoicesDidChange";
 
 @interface LanguageChoices ()
-{
-	std::map<std::string, oak::uuid_t> _parsersInUse; // language → parser
-	BOOL _isApplying;
-}
 - (void)bundlesDidChange;
 @end
 
@@ -36,15 +32,11 @@ namespace
 	}();
 	(void)callback;
 
-	NSDictionary* stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsLanguageChoicesKey];
-	[self apply:(stored ? bundles::language_choices_from_plist(plist::convert((__bridge CFPropertyListRef)stored)) : bundles::language_choices_t())];
-}
-
-- (void)apply:(bundles::language_choices_t const&)choices
-{
-	_isApplying = YES;
-	bundles::set_language_choices(choices);
-	_isApplying = NO;
+	NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+	NSDictionary* used    = [defaults dictionaryForKey:kUserDefaultsLanguageParsersUsedKey] ?: @{ };
+	NSDictionary* choices = [defaults dictionaryForKey:kUserDefaultsLanguageChoicesKey] ?: @{ };
+	bundles::set_parsers_used(bundles::parsers_used_from_plist(plist::convert((__bridge CFPropertyListRef)used)));
+	bundles::set_language_choices(bundles::language_choices_from_plist(plist::convert((__bridge CFPropertyListRef)choices)));
 }
 
 - (void)update:(std::string const&)identifier with:(void(^)(bundles::language_choice_t& choice))block
@@ -57,7 +49,7 @@ namespace
 	if(choices.empty())
 			[NSUserDefaults.standardUserDefaults removeObjectForKey:kUserDefaultsLanguageChoicesKey];
 	else	[NSUserDefaults.standardUserDefaults setObject:(__bridge_transfer NSDictionary*)plist::create_cf_property_list(bundles::to_plist(choices)) forKey:kUserDefaultsLanguageChoicesKey];
-	[self apply:choices];
+	bundles::set_language_choices(choices);
 }
 
 - (void)setParser:(bundles::item_ptr const&)parser forLanguage:(std::string const&)identifier
@@ -78,50 +70,12 @@ namespace
 
 - (void)bundlesDidChange
 {
-	if(_isApplying)
-	{
-		[self rememberParsersInUse];
-	}
-	else
-	{
-		// Not from here, as the other callbacks are still being called for this change
-		dispatch_async(dispatch_get_main_queue(), ^{ [self keepParsersInUse]; });
-	}
+	bundles::parsers_used_t const used = bundles::languages()->parsers_used();
+	bundles::set_parsers_used(used);
+	NSDictionary* plist = (__bridge_transfer NSDictionary*)plist::create_cf_property_list(bundles::to_plist(used));
+	if(![[NSUserDefaults.standardUserDefaults dictionaryForKey:kUserDefaultsLanguageParsersUsedKey] ?: @{ } isEqualToDictionary:plist])
+		[NSUserDefaults.standardUserDefaults setObject:plist forKey:kUserDefaultsLanguageParsersUsedKey];
+
 	[NSNotificationCenter.defaultCenter postNotificationName:LanguageChoicesDidChangeNotification object:self];
-}
-
-- (void)rememberParsersInUse
-{
-	_parsersInUse.clear();
-	bundles::languages_ptr const languages = bundles::languages();
-	for(auto const& language : languages->all())
-	{
-		if(language.parser)
-			_parsersInUse.emplace(language.identifier, language.parser->uuid());
-	}
-}
-
-- (void)keepParsersInUse
-{
-	std::map<std::string, bundles::item_ptr> replaced;
-	bundles::languages_ptr const languages = bundles::languages();
-	bundles::language_choices_t const& choices = bundles::language_choices();
-	for(auto const& language : languages->all())
-	{
-		auto previous = _parsersInUse.find(language.identifier);
-		auto choice   = choices.find(language.identifier);
-		if(previous == _parsersInUse.end() || !language.parser || language.parser->uuid() == previous->second || choice != choices.end() && choice->second.parser)
-			continue;
-
-		for(auto const& parser : language.parsers)
-		{
-			if(parser->uuid() == previous->second && !parser->disabled() && bundles::is_switchable(parser))
-				replaced.emplace(language.identifier, parser);
-		}
-	}
-
-	for(auto const& [identifier, parser] : replaced)
-		[self setParser:parser forLanguage:identifier];
-	[self rememberParsersInUse];
 }
 @end
