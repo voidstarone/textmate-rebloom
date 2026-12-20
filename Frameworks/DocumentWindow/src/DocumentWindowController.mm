@@ -17,6 +17,8 @@
 #import "EditorSplitView.h"
 #import "WorktreeProject.h"
 #import "TerminalPanelViewController.h"
+#import <Debugger/DebuggerController.h>
+#import <Debugger/DebuggerDockView.h>
 #import "TerminalEnvironment.h"
 #import "SelectGrammarViewController.h"
 #import "OakRunCommandWindowController.h"
@@ -94,7 +96,7 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 	}];
 }
 
-@interface DocumentWindowController () <NSWindowDelegate, NSTouchBarDelegate, OakTabBarViewDelegate, OakTabBarViewDataSource, OakTextViewDelegate, OakUserDefaultsObserver, FileBrowserDelegate, FindDelegate>
+@interface DocumentWindowController () <NSWindowDelegate, NSTouchBarDelegate, OakTabBarViewDelegate, OakTabBarViewDataSource, OakTextViewDelegate, OakUserDefaultsObserver, FileBrowserDelegate, FindDelegate, DebuggerControllerDelegate>
 {
 	NSMutableSet<NSUUID*>*                 _stickyDocumentIdentifiers;
 
@@ -115,6 +117,8 @@ static void show_command_error (std::string const& message, oak::uuid_t const& u
 @property (nonatomic) NSTitlebarAccessoryViewController* titlebarViewController;
 @property (nonatomic) ProjectLayoutView*          layoutView;
 @property (nonatomic) TerminalPanelViewController* terminalPanelController;
+@property (nonatomic) DebuggerDockView*            debuggerDockView; // layoutView with the debugger panel below
+@property (nonatomic) DebuggerController*          debuggerController;
 @property (nonatomic, copy) NSString*              terminalSubtitle; // the subtitle text this window last wrote for terminal attention, nil when none
 @property (nonatomic) BOOL                         terminalCloseConfirmed; // set once the user approved ending running shells, so the re-issued close does not ask again
 @property (nonatomic) BOOL                         terminalOnlyWindow; // created by detaching a terminal tab; closes with its last session while the placeholder document is untouched
@@ -580,7 +584,12 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		_titlebarViewController.fullScreenMinHeight = NSHeight(self.tabBarView.frame);
 		[self.window addTitlebarAccessoryViewController:_titlebarViewController];
 
-		self.terminalPanelController = [[TerminalPanelViewController alloc] initWithContentView:self.layoutView];
+		self.debuggerDockView = [[DebuggerDockView alloc] initWithContentView:self.layoutView];
+		self.debuggerController = [[DebuggerController alloc] init];
+		self.debuggerController.delegate = self;
+		self.window.nextResponder = self.debuggerController; // gets the actions of the Debug menu
+
+		self.terminalPanelController = [[TerminalPanelViewController alloc] initWithContentView:self.debuggerDockView];
 		__weak DocumentWindowController* terminalOwner = self;
 		self.terminalPanelController.terminalDirectoryProvider = ^{
 			return terminalOwner.terminalStartDirectory ?: NSHomeDirectory();
@@ -764,6 +773,8 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	[self.editReviewController close];
 	self.editReviewController = nil;
 	[self.terminalPanelController stopTerminal];
+	[self.debuggerController invalidate];
+	self.window.nextResponder = nil; // not retained
 	if((([self.window styleMask] & NSWindowStyleMaskFullScreen) != NSWindowStyleMaskFullScreen) && !self.window.isZoomed)
 		[NSUserDefaults.standardUserDefaults setObject:NSStringFromRect([self windowFrame]) forKey:@"DocumentControllerWindowFrame"];
 
@@ -1592,6 +1603,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 {
 	EditorPane* pane = [[EditorPane alloc] initWithDocumentView:[[OakDocumentView alloc] init]];
 	pane.documentView.hideStatusBar = [NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsHideStatusBarKey];
+	pane.documentView.showsBreakpoints = self.debuggerController.showsBreakpoints;
 	pane.textView.delegate          = self;
 	pane.tabBarView.dataSource      = self;
 	pane.tabBarView.delegate        = self;
@@ -2173,6 +2185,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	if(_projectPath != newProjectPath && ![_projectPath isEqualToString:newProjectPath])
 	{
 		_projectPath = newProjectPath;
+		[self.debuggerController workspaceFolderDidChange];
 		_worktreeProjectName = WorktreeProjectName(_projectPath);
 		[self watchProjectFolder];
 		if(_projectSCMInfo = scm::info(to_s(_projectPath)))
@@ -2868,7 +2881,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 	NSResponder* responder = self.window.firstResponder;
 	if(self.terminalPanelController.panelVisible && [responder isKindOfClass:NSView.class] &&
 	   [(NSView*)responder isDescendantOf:self.terminalPanelController.view] &&
-	   ![(NSView*)responder isDescendantOf:self.layoutView])
+	   ![(NSView*)responder isDescendantOf:self.debuggerDockView])
 		[self.window makeFirstResponder:self.textView];
 	self.terminalPanelController.panelVisible = !self.terminalPanelController.panelVisible;
 	if(self.terminalPanelController.panelVisible)
@@ -2902,6 +2915,41 @@ static NSDictionary* ContextDocument(OakDocument* document)
 - (IBAction)goToDesktop:(id)sender          { self.fileBrowserVisible = YES; [self.fileBrowser goToDesktop:sender];          }
 - (IBAction)goToSCMDataSource:(id)sender    { self.fileBrowserVisible = YES; [self.fileBrowser goToSCMDataSource:sender];    }
 - (IBAction)orderFrontGoToFolder:(id)sender { self.fileBrowserVisible = YES; [self.fileBrowser orderFrontGoToFolder:sender]; }
+
+// ============
+// = Debugger =
+// ============
+
+- (NSString*)workspaceFolderForDebugger:(DebuggerController*)debugger       { return self.projectPath ?: self.defaultProjectPath; }
+- (OakDocument*)currentDocumentForDebugger:(DebuggerController*)debugger    { return self.selectedDocument; }
+- (NSString*)selectionStringForDebugger:(DebuggerController*)debugger       { return self.textView.selectionString; }
+
+- (void)debugger:(DebuggerController*)debugger showAlert:(NSAlert*)alert completionHandler:(void(^)(NSModalResponse))handler
+{
+	[alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response){
+		[alert.window orderOut:self]; // the handler can show another
+		handler(response);
+	}];
+}
+
+- (void)debugger:(DebuggerController*)debugger showFile:(NSString*)path selection:(NSString*)selection
+{
+	NSMutableDictionary* item = [@{ @"path": path } mutableCopy];
+	item[@"selectionString"] = selection;
+	[self openItems:@[ item ] closingOtherTabs:NO activate:NO];
+}
+
+- (void)debuggerDidChangeDisplay:(DebuggerController*)debugger
+{
+	NSView* panelView = debugger.panelVisible ? debugger.panelView : nil;
+	NSResponder* responder = self.window.firstResponder;
+	if(!panelView && [responder isKindOfClass:NSView.class] && self.debuggerDockView.panelView && [(NSView*)responder isDescendantOf:self.debuggerDockView.panelView])
+		[self makeTextViewFirstResponder:self];
+	self.debuggerDockView.panelView = panelView;
+
+	for(EditorPane* pane in self.editorSplitView.panes)
+		pane.documentView.showsBreakpoints = debugger.showsBreakpoints;
+}
 
 // ===============
 // = HTML Output =

@@ -71,6 +71,11 @@ void test_window_without_documents_is_kept_for_file_browser_or_terminal ()
 			OAK_ASSERT(controller.keepsWindowWithoutDocuments);
 			// Enabling the file browser in a window that was never laid out aborted when the project layout was pinned to a frame.
 			OAK_ASSERT(![[controller valueForKey:@"layoutView"] translatesAutoresizingMaskIntoConstraints]);
+			id debugger = [controller valueForKey:@"debuggerController"];
+			[debugger setValue:@YES forKey:@"panelVisible"];
+			OAK_ASSERT(![[controller valueForKey:@"layoutView"] translatesAutoresizingMaskIntoConstraints]);
+			OAK_ASSERT([[controller valueForKey:@"debuggerDockView"] valueForKey:@"panelView"] != nil);
+			[debugger setValue:@NO forKey:@"panelVisible"];
 			controller.fileBrowserVisible = NO;
 			OAK_ASSERT(!controller.keepsWindowWithoutDocuments);
 
