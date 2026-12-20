@@ -21,6 +21,31 @@ namespace regexp
 		return ptrn;
 	}
 
+	// With ONIG_OPTION_NOT_END_STRING, which the parser sets for lines ending with a newline,
+	// Oniguruma never matches \Z. Onigmo, which we used before, only did so for \z.
+	static std::string replace_semi_end_anchors (std::string const& pattern)
+	{
+		std::string res;
+		size_t classDepth = 0;
+		for(size_t i = 0; i < pattern.size(); ++i)
+		{
+			if(pattern[i] == '\\' && i+1 < pattern.size())
+			{
+				if(pattern[++i] == 'Z' && classDepth == 0)
+						res += "(?!\\n?+\\O)"; // at most a newline is left
+				else	res.append(pattern, i-1, 2);
+				continue;
+			}
+
+			if(pattern[i] == '[')
+				++classDepth;
+			else if(pattern[i] == ']' && classDepth)
+				--classDepth;
+			res += pattern[i];
+		}
+		return res;
+	}
+
 	// =============
 	// = pattern_t =
 	// =============
@@ -29,10 +54,9 @@ namespace regexp
 	{
 		OnigRegex tmp = nullptr;
 
+		std::string const source = replace_semi_end_anchors(pattern); // einfo points into it
 		OnigErrorInfo einfo;
-		if((options & ONIG_OPTION_DONT_CAPTURE_GROUP) == 0)
-			options |= ONIG_OPTION_CAPTURE_GROUP;
-		int r = onig_new(&tmp, (OnigUChar const*)pattern.data(), (OnigUChar const*)pattern.data() + pattern.size(), options, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
+		int r = compile_pattern(&tmp, source, options, &einfo);
 		if(r == ONIG_NORMAL)
 		{
 			compiled_pattern.reset(tmp, onig_free);
@@ -124,17 +148,44 @@ namespace regexp
 	// = Matching =
 	// ============
 
+	// Find the last match which ends no later than ‘from’. Oniguruma lets it end a character
+	// after where the search starts, so start a character earlier. That leaves out an empty
+	// match at ‘from’ itself, so look for that first.
+	static int search_backward (OnigRegex regexp, OnigUChar const* first, OnigUChar const* last, OnigUChar const* from, OnigUChar const* to, OnigRegion* region, OnigOptionType options)
+	{
+		if(from == last)
+			return onig_search(regexp, first, last, from, to, region, options);
+
+		int r = onig_search(regexp, first, last, from, from, region, options);
+		if(r >= 0 ? first + region->end[0] <= from : r != ONIG_MISMATCH)
+			return r;
+
+		if(from <= to)
+			return ONIG_MISMATCH;
+
+		OnigUChar const* start = onigenc_get_prev_char_head(ONIG_ENCODING_UTF8, first, from);
+		return onig_search(regexp, first, last, start, to, region, options | ONIG_OPTION_NOT_BEGIN_POSITION); // \G is at ‘from’
+	}
+
 	match_t search (pattern_t const& ptrn, char const* first, char const* last, char const* from, char const* to, OnigOptionType options)
 	{
 		if(ptrn)
 		{
-			char const* gpos = (options & ONIG_OPTION_NOTGPOS) ? nullptr : (from ?: first);
-			options &= ~ONIG_OPTION_NOTGPOS;
-
 			struct helper_t { static void region_free (OnigRegion* r) { onig_region_free(r, 1); } };
 			regexp::region_ptr region(onig_region_new(), &helper_t::region_free);
-			if(ONIG_MISMATCH != onig_search_gpos(ptrn.get().get(), (OnigUChar const*)first, (OnigUChar const*)last, (OnigUChar*)gpos, (OnigUChar const*)(from ?: first), (OnigUChar const*)(to ?: last), region.get(), options))
+			from = from ?: first;
+			to   = to ?: last;
+			auto const searchFunction = from < to ? &onig_search : &search_backward;
+			int r = searchFunction(ptrn.get().get(), (OnigUChar const*)first, (OnigUChar const*)last, (OnigUChar const*)from, (OnigUChar const*)to, region.get(), options);
+			if(r >= 0)
 				return match_t(region, ptrn.get(), first);
+
+			if(r != ONIG_MISMATCH) // for example too much backtracking
+			{
+				OnigUChar s[ONIG_MAX_ERROR_MESSAGE_LEN];
+				onig_error_code_to_str(s, r);
+				os_log_error(OS_LOG_DEFAULT, "search: %{public}s (%{public}s)", s, to_s(ptrn).c_str());
+			}
 		}
 		return match_t();
 	}
@@ -150,9 +201,10 @@ namespace regexp
 
 	std::string validate (std::string const& pattern)
 	{
+		std::string const source = replace_semi_end_anchors(pattern); // einfo points into it
 		OnigErrorInfo einfo;
 		OnigRegex tmp = nullptr;
-		int r = onig_new(&tmp, (OnigUChar const*)pattern.data(), (OnigUChar const*)pattern.data() + pattern.size(), ONIG_OPTION_CAPTURE_GROUP, ONIG_ENCODING_UTF8, ONIG_SYNTAX_DEFAULT, &einfo);
+		int r = compile_pattern(&tmp, source, ONIG_OPTION_NONE, &einfo);
 		if(tmp)
 			onig_free(tmp);
 

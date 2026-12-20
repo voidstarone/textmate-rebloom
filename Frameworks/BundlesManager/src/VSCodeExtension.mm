@@ -248,41 +248,6 @@ static BOOL IsPatternKey (NSString* key)
 	return [keys containsObject:key];
 }
 
-// In VS Code’s version of the regular expression library ‘{2,0}’ is a possessive
-// ‘{0,2}’. Ours has it as an error, so settle for the greedy one.
-static NSString* ConvertPattern (NSString* pattern)
-{
-	static NSRegularExpression* const range = [NSRegularExpression regularExpressionWithPattern:@"(?<!\\\\)\\{(\\d{1,9}),(\\d{1,9})\\}" options:0 error:nil];
-	NSMutableString* res = [pattern mutableCopy];
-	for(NSTextCheckingResult* match in [range matchesInString:pattern options:0 range:NSMakeRange(0, pattern.length)].reverseObjectEnumerator)
-	{
-		NSString* first  = [pattern substringWithRange:[match rangeAtIndex:1]];
-		NSString* second = [pattern substringWithRange:[match rangeAtIndex:2]];
-		if(first.integerValue > second.integerValue)
-			[res replaceCharactersInRange:match.range withString:[NSString stringWithFormat:@"{%@,%@}", second, first]];
-	}
-	return res;
-}
-
-static id WithConvertedPatterns (id obj)
-{
-	if(NSDictionary* dict = AsDictionary(obj))
-	{
-		NSMutableDictionary* res = [NSMutableDictionary dictionaryWithCapacity:dict.count];
-		for(NSString* key in dict)
-			res[key] = IsPatternKey(key) && AsString(dict[key]) ? ConvertPattern(dict[key]) : WithConvertedPatterns(dict[key]);
-		return res;
-	}
-	else if(NSArray* array = AsArray(obj))
-	{
-		NSMutableArray* res = [NSMutableArray arrayWithCapacity:array.count];
-		for(id item in array)
-			[res addObject:WithConvertedPatterns(item)];
-		return res;
-	}
-	return obj;
-}
-
 static BOOL IsValidPattern (NSString* pattern, NSString* key)
 {
 	// The end of a rule can refer to captures of its beginning, and is only complete when parsing
@@ -788,7 +753,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 		NSDictionary* language = languageId ? languages[languageId] : nil;
 		NSArray* targets       = Strings(contribution[@"injectTo"]);
 
-		NSMutableDictionary* plist = WithConvertedPatterns(WithoutNull(source));
+		NSMutableDictionary* plist = WithoutNull(source);
 
 		// These come from the manifest, VS Code ignores what the grammar has
 		NSString* selector = AsString(plist[@"injectionSelector"]);

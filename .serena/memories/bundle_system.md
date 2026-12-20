@@ -22,7 +22,7 @@ Bundles are loaded from these paths in order (lower index = higher priority):
 
 - `OakTextView.mm` line ~1525: `-[OakTextView links]` builds clickable links by scanning for `markup.underline.link` scope from the grammar/syntax parser.
 - The scope is applied by the **Hyperlink Helper** bundle grammar (`Hyperlink.tmLanguage`).
-- The grammar regex uses Onigmo with `ONIG_ENCODING_UTF8`, so Unicode-aware patterns work fine.
+- The grammar regex uses Oniguruma with `ONIG_ENCODING_UTF8`, so Unicode-aware patterns work fine.
 
 ## Key Files
 

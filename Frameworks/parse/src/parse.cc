@@ -106,11 +106,11 @@ namespace parse
 	{
 		OnigOptionType res = ONIG_OPTION_NONE;
 		if(!isFirstLine)
-			res |= ONIG_OPTION_NOTBOS;
+			res |= ONIG_OPTION_NOT_BEGIN_STRING;
 		if(!isGPos)
-			res |= ONIG_OPTION_NOTGPOS;
+			res |= ONIG_OPTION_NOT_BEGIN_POSITION;
 		if(first != last && last[-1] == '\n')
-			res |= ONIG_OPTION_NOTEOS;
+			res |= ONIG_OPTION_NOT_END_STRING;
 		return res;
 	}
 

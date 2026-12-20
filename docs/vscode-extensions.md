@@ -20,7 +20,7 @@ Such a server is not used unless you choose it in **Settings → Languages** or 
 
 Some details differ:
 
-- TextMate's regular expression library does not support look-behind of variable length. Rules using it are ignored, and the summary gives their number.
+- Rules with an invalid regular expression are ignored, and the summary gives their number. TextMate uses the same regular expression library as VS Code (Oniguruma), so this should be rare.
 - Semantic highlighting colors are not converted.
 - In snippets, variables for the date, clipboard, and the like run a shell command. Transforms on these are dropped. Code in backticks, which TextMate would run, is inserted as text as in VS Code.
 

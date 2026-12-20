@@ -10,7 +10,7 @@ Both have their own `CMakeLists.txt` files. Plugin bundles use `-bundle` linker 
 ## Active Submodules
 - `Applications/TextMate/icons` — app icon assets
 - `bin/CxxTest` — test framework
-- `vendor/Onigmo/vendor` — Onigmo regex engine
+- `vendor/Oniguruma/vendor` — Oniguruma regex engine
 - `vendor/kvdb/vendor` — kvdb key-value store
 
 Always run `git submodule update --init` when working with this repo.

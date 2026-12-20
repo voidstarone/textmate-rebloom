@@ -123,7 +123,7 @@ else()
 endif()
 
 # === Vendor ===
-add_subdirectory(vendor/Onigmo)
+add_subdirectory(vendor/Oniguruma)
 add_subdirectory(vendor/kvdb)
 add_subdirectory(vendor/xdiff)
 
