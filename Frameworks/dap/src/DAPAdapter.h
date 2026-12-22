@@ -13,9 +13,10 @@
 - (instancetype)initWithExecutable:(NSString*)path arguments:(NSArray<NSString*>*)arguments;
 
 // The configuration’s debugAdapter setting, a program or an array with its arguments, or
-// else lldb-dap for the types it can stand in for. nil with an error when there is none.
-// Nothing is run to find it. The configuration’s variables must have been replaced.
-+ (instancetype)adapterForConfiguration:(DAPLaunchConfiguration*)configuration workspaceFolder:(NSString*)folder searchPath:(NSString*)searchPath error:(NSString**)error;
+// else lldb-dap for the types it can stand in for, or else the installed command for the
+// type: a program with its arguments. nil with an error when there is none. Nothing is run
+// to find it. The configuration’s variables must have been replaced.
++ (instancetype)adapterForConfiguration:(DAPLaunchConfiguration*)configuration workspaceFolder:(NSString*)folder searchPath:(NSString*)searchPath installedCommands:(NSDictionary<NSString*, NSArray<NSString*>*>*)commands error:(NSString**)error;
 
 + (NSString*)pathForLLDBWithSearchPath:(NSString*)searchPath; // nil when not installed
 @end

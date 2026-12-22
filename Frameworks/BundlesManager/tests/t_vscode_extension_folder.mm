@@ -1,4 +1,5 @@
 #import "../src/InstallVSCodeExtensions.h"
+#import "../src/VSCodeDebugAdapter.h"
 #import "../src/VSCodeExtensionFolder.h"
 #import "../src/VSCodeLanguageServer.h"
 #import <io/path.h>
@@ -78,6 +79,10 @@ void test_vscode_unpack_programs ()
 		OAK_ASSERT(UnpackVSCodePrograms(Archive(jail, name), @"rust-lang.rust-analyzer", staging) == nil);
 		OAK_ASSERT(!Exists(staging));
 	}
+
+	// Only a debug adapter
+	jail.set_content("debugpy/extension/bundled/libs/debugpy/adapter/__main__.py", "");
+	OAK_ASSERT(UnpackVSCodePrograms(Archive(jail, "debugpy"), @"ms-python.debugpy", staging) != nil);
 }
 
 void test_vscode_remove_unused_folders ()
@@ -109,4 +114,32 @@ void test_vscode_remove_unused_folders ()
 	OAK_ASSERT(!stored("a.a-1.0") && !stored("b.b-1.0"));
 	OAK_ASSERT(stored("a.a-2.0") && stored("Notes") && stored("d.d-1.0"));
 	OAK_ASSERT(Exists(to_ns(jail.path("elsewhere/c.c-1.0/package.json"))));
+}
+
+void test_vscode_debug_adapters ()
+{
+	test::jail_t jail;
+	OAK_ASSERT([VSCodeDebugAdapter adapterForExtension:@"test.foo" folder:@"/ext"] == nil);
+	OAK_ASSERT([VSCodeDebugAdapter adapterForExtension:@"ms-python.debugpy" folder:nil] == nil);
+	OAK_ASSERT([VSCodeDebugAdapter isAdapterBundledWithExtension:@"ms-python.debugpy"]);
+	OAK_ASSERT([[VSCodeDebugAdapter adapterForExtension:@"Dart-Code.dart-code" folder:nil].command isEqual:(@[ @"dart", @"debug_adapter" ])]);
+
+	std::string const file = "/out/phpDebug.js";
+	auto add = [&](std::string const& version){
+		std::string const folder = "xdebug.php-debug-" + version;
+		jail.set_content(folder + "/package.json", "{ \"name\": \"php-debug\", \"publisher\": \"xdebug\", \"version\": \"" + version + "\" }");
+		return folder;
+	};
+	std::string const older = add("1.9.0"), newer = add("1.10.0");
+	VSCodeDebugAdapter* adapter = [VSCodeDebugAdapter adapterForExtension:@"xdebug.php-debug" folder:to_ns(jail.path(older))];
+	OAK_ASSERT([adapter.types isEqual:@[ @"php" ]]);
+	OAK_ASSERT(adapter.command == nil);
+	jail.set_content(older + file, "");
+	OAK_ASSERT([adapter.command isEqual:(@[ @"node", to_ns(jail.path(older + file)) ])]);
+	jail.set_content(newer + file, "");
+	OAK_ASSERT([adapter.command isEqual:(@[ @"node", to_ns(jail.path(newer + file)) ])]);
+
+	jail.set_content("Bundles/xdebug.php-debug.tmbundle/info.plist", "{ vscodeExtension = { identifier = 'xdebug.php-debug'; folder = '" + jail.path(older) + "'; }; }");
+	VSCodeInstalledExtensions* extensions = [VSCodeInstalledExtensions extensionsInDirectory:to_ns(jail.path("Bundles"))];
+	OAK_ASSERT([extensions.debugAdapterCommands isEqual:(@{ @"php": @[ @"node", to_ns(jail.path(newer + file)) ] })]);
 }

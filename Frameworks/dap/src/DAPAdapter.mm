@@ -58,7 +58,7 @@ static NSString* PathForCommand (NSString* command, NSString* folder, NSString* 
 	return PathForCommand(@"lldb-dap", nil, searchPath);
 }
 
-+ (instancetype)adapterForConfiguration:(DAPLaunchConfiguration*)configuration workspaceFolder:(NSString*)folder searchPath:(NSString*)searchPath error:(NSString**)error
++ (instancetype)adapterForConfiguration:(DAPLaunchConfiguration*)configuration workspaceFolder:(NSString*)folder searchPath:(NSString*)searchPath installedCommands:(NSDictionary<NSString*, NSArray<NSString*>*>*)commands error:(NSString**)error
 {
 	NSString* message;
 	if(id setting = configuration.dictionary[@"debugAdapter"])
@@ -71,15 +71,21 @@ static NSString* PathForCommand (NSString* command, NSString* folder, NSString* 
 		else
 			message = [NSString stringWithFormat:@"The debug adapter “%@” was not found.", words.firstObject];
 	}
-	else if([@[ @"lldb-dap", @"lldb", @"cppdbg" ] containsObject:configuration.type])
+	else if([@[ @"lldb-dap", @"lldb", @"cppdbg", @"swift" ] containsObject:configuration.type])
 	{
 		if(NSString* path = [self pathForLLDBWithSearchPath:searchPath])
 			return [[DAPAdapter alloc] initWithExecutable:path arguments:nil];
 		message = @"lldb-dap was not found. It is part of Xcode 16 or later and its command line tools.";
 	}
+	else if(NSArray<NSString*>* words = commands[configuration.type])
+	{
+		if(NSString* path = PathForCommand(words.firstObject, folder, searchPath))
+			return [[DAPAdapter alloc] initWithExecutable:path arguments:[words subarrayWithRange:NSMakeRange(1, words.count - 1)]];
+		message = [NSString stringWithFormat:@"The debug adapter for the type “%@” needs “%@”, which was not found.", configuration.type, words.firstObject.lastPathComponent];
+	}
 	else
 	{
-		message = [NSString stringWithFormat:@"There is no debug adapter for the type “%@”. Add a “debugAdapter” setting with the command that runs one.", configuration.type];
+		message = [NSString stringWithFormat:@"There is no debug adapter for the type “%@”. Add a “debugAdapter” setting with the command that runs one, or install a VS Code extension that has one TextMate can use.", configuration.type];
 	}
 
 	if(error)

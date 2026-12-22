@@ -1,5 +1,6 @@
 #import "VSCodeLanguageServer.h"
 #import "InstallVSCodeExtensions.h"
+#import "VSCodeDebugAdapter.h"
 #import "VSCodeExtensionFolder.h"
 #import <io/path.h>
 #import <ns/ns.h>
@@ -158,11 +159,13 @@ static NSString* AsString (id obj)
 @implementation VSCodeInstalledExtensions
 {
 	NSDictionary<NSString*, NSString*>* _installations; // by extension, an empty string if it has no identifier
+	NSArray<VSCodeDebugAdapter*>* _debugAdapters;
 }
 
 + (instancetype)extensionsInDirectory:(NSString*)directory
 {
 	NSMutableArray<VSCodeLanguageServer*>* servers = [NSMutableArray array];
+	NSMutableArray<VSCodeDebugAdapter*>* debugAdapters = [NSMutableArray array];
 	NSMutableDictionary* installations = [NSMutableDictionary dictionary];
 
 	NSArray<NSString*>* names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory error:nil];
@@ -188,12 +191,27 @@ static NSString* AsString (id obj)
 			server.installationIdentifier = installation;
 			[servers addObject:server];
 		}
+		if(VSCodeDebugAdapter* adapter = [VSCodeDebugAdapter adapterForExtension:identifier folder:AsString(extension[kVSCodeExtensionFolderKey])])
+			[debugAdapters addObject:adapter];
 	}
 
 	VSCodeInstalledExtensions* res = [[self alloc] init];
 	res->_servers       = servers;
 	res->_installations = installations;
+	res->_debugAdapters = debugAdapters;
 	res->_complete      = complete;
+	return res;
+}
+
+- (NSDictionary<NSString*, NSArray<NSString*>*>*)debugAdapterCommands
+{
+	NSMutableDictionary* res = [NSMutableDictionary dictionary];
+	for(VSCodeDebugAdapter* adapter in _debugAdapters)
+	{
+		NSArray<NSString*>* command = adapter.command;
+		for(NSString* type in command ? adapter.types : @[ ])
+			res[type] = res[type] ?: command;
+	}
 	return res;
 }
 

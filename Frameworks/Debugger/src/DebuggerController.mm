@@ -2,6 +2,7 @@
 #import "DebuggerApproval.h"
 #import "DebuggerBreakpoints.h"
 #import "DebuggerPanelViewController.h"
+#import <BundlesManager/VSCodeLanguageServer.h>
 #import <dap/DAPAdapter.h>
 #import <dap/DAPLaunchConfiguration.h>
 #import <dap/DAPSession.h>
@@ -284,7 +285,7 @@ static NSString* const kLaunchTemplate = [@[
 
 	NSString* error;
 	DAPLaunchConfiguration* resolved = [configuration configurationByReplacingVariables:context error:&error];
-	DAPAdapter* adapter = resolved ? [DAPAdapter adapterForConfiguration:resolved workspaceFolder:folder searchPath:environment[@"PATH"] error:&error] : nil;
+	DAPAdapter* adapter = resolved ? [DAPAdapter adapterForConfiguration:resolved workspaceFolder:folder searchPath:environment[@"PATH"] installedCommands:LSPLanguageRegistry.sharedInstance.installedExtensions.debugAdapterCommands error:&error] : nil;
 	if(!adapter)
 		return [self showAlert:[NSString stringWithFormat:@"“%@” can’t be used.", configuration.name] information:error];
 

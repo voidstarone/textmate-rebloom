@@ -175,6 +175,11 @@ static NSSet<NSString*>* EditorSettings ()
 	return [unresolved containsObject:[NSString stringWithFormat:@"${%@}", kPickProcessVariable]];
 }
 
+- (BOOL)isForPython
+{
+	return [@[ @"debugpy", @"python" ] containsObject:self.type];
+}
+
 - (NSArray<NSString*>*)ignoredSettings
 {
 	NSMutableArray* res = [NSMutableArray array];
@@ -183,6 +188,9 @@ static NSSet<NSString*>* EditorSettings ()
 		if(_dictionary[key])
 			[res addObject:key];
 	}
+
+	if(self.isForPython && DAPFlag(_dictionary, @"subProcess"))
+		[res addObject:@"subProcess"];
 
 	NSString* console = DAPString(_dictionary, @"console");
 	if(console && ![console isEqualToString:@"internalConsole"])
@@ -244,6 +252,8 @@ static NSSet<NSString*>* EditorSettings ()
 	[res removeObjectsForKeys:EditorSettings().allObjects];
 	if([self.type isEqualToString:@"cppdbg"])
 		[self translateMicrosoftSettings:res];
+	if(self.isForPython)
+		res[@"subProcess"] = @NO; // debugpy would hold each child process until it gets a session of its own
 	if(!self.attaches)
 		res[@"console"] = @"internalConsole"; // adapters may default to a terminal, which we do not offer
 	return res;

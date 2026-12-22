@@ -40,6 +40,10 @@ NS_ASSUME_NONNULL_BEGIN
 // No if something could not be read. Extensions may then be installed that are not known here.
 @property (nonatomic, readonly, getter = isComplete) BOOL complete;
 
+// The programs of debug adapters with their arguments, by the type in launch.json. Those
+// missing on disk are left out, which is checked with each call.
+- (NSDictionary<NSString*, NSArray<NSString*>*>*)debugAdapterCommands;
+
 + (instancetype)extensionsInDirectory:(NSString*)directory;
 // The installation is nil for bundles made before these had an identifier.
 - (BOOL)hasExtension:(NSString*)identifier installation:(nullable NSString*)installationIdentifier;

@@ -1,5 +1,6 @@
 #import "InstallVSCodeExtensions.h"
 #import "VSCodeExtension.h"
+#import "VSCodeDebugAdapter.h"
 #import "VSCodeExtensionFolder.h"
 #import "VSCodeLanguageServer.h"
 #import <OakAppKit/NSAlert Additions.h>
@@ -19,6 +20,7 @@ NSString* const kVSCodeExtensionInstallationKey = @"installation";
 @property (nonatomic) VSCodeExtension* extension;
 @property (nonatomic) VSCodeConversion* conversion;
 @property (nonatomic) VSCodeLanguageServer* server; // one it makes available, if any
+@property (nonatomic) NSArray<NSString*>* debugTypes; // which it has a debug adapter for
 @property (nonatomic) NSString* bundlePath;  // in the temporary folder
 @property (nonatomic) NSString* unpackedPath; // the same for an extension to keep, otherwise nil
 @property (nonatomic) NSString* storedPath;   // where that goes
@@ -29,7 +31,7 @@ NSString* const kVSCodeExtensionInstallationKey = @"installation";
 @implementation VSCodeInstallCandidate
 - (BOOL)isInstallable
 {
-	return _conversion && (!_conversion.isEmpty || _server);
+	return _conversion && (!_conversion.isEmpty || _server || _debugTypes.count);
 }
 @end
 
@@ -90,12 +92,12 @@ static NSString* Unpack (NSString* archive, NSString* folder, BOOL includeCode, 
 
 NSString* UnpackVSCodePrograms (NSString* archive, NSString* identifier, NSString* stagingFolder)
 {
-	if(![VSCodeLanguageServer isServerBundledWithExtension:identifier])
+	if(![VSCodeLanguageServer isServerBundledWithExtension:identifier] && ![VSCodeDebugAdapter isAdapterBundledWithExtension:identifier])
 		return nil;
 
 	if(NSString* folder = Unpack(archive, stagingFolder, YES, nil))
 	{
-		if([VSCodeLanguageServer hasServerInFolder:folder ofExtension:identifier])
+		if([VSCodeLanguageServer hasServerInFolder:folder ofExtension:identifier] || [VSCodeDebugAdapter adapterForExtension:identifier folder:folder].command)
 			return folder;
 	}
 	[NSFileManager.defaultManager removeItemAtPath:stagingFolder error:nil];
@@ -146,6 +148,9 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 				if(!server.bundledFile || (isArchive ? [VSCodeLanguageServer hasServerInFolder:currentFolder ofExtension:extension.identifier] : [NSFileManager.defaultManager fileExistsAtPath:server.bundledFile]))
 					candidate.server = server;
 
+				VSCodeDebugAdapter* adapter = [VSCodeDebugAdapter adapterForExtension:extension.identifier folder:currentFolder];
+				candidate.debugTypes = adapter.command ? adapter.types : nil;
+
 				candidate.bundlePath = [temporaryDirectory stringByAppendingPathComponent:[extension.identifier stringByAppendingPathExtension:@"tmbundle"]];
 				candidate.conversion = [extension writeBundleToPath:candidate.bundlePath scopeProviders:scopeProviders error:&error];
 				for(NSString* scope in candidate.conversion.scopes)
@@ -194,6 +199,11 @@ static NSString* Describe (VSCodeInstallCandidate* candidate)
 	else if([VSCodeLanguageServer isServerBundledWithExtension:candidate.extension.identifier])
 		[lines addObject:@"• Its language server can’t be used, as it is missing or for another platform"];
 
+	if(candidate.debugTypes.count)
+		[lines addObject:[NSString stringWithFormat:@"• Debug adapter for configurations of type %@ in launch.json. You are asked before it runs", [candidate.debugTypes componentsJoinedByString:@", "]]];
+	else if([VSCodeDebugAdapter isAdapterBundledWithExtension:candidate.extension.identifier])
+		[lines addObject:@"• Its debug adapter can’t be used, as it is missing"];
+
 	if(conversion.disabledScopes.count)
 		[lines addObject:[NSString stringWithFormat:@"• Off, as another bundle has a grammar for it. To use this one instead, choose it in Settings → Languages: %@", [conversion.disabledScopes componentsJoinedByString:@", "]]];
 	if(candidate.extension.unsupportedContributions.count)
@@ -228,7 +238,7 @@ static BOOL ConfirmInstall (NSArray<VSCodeInstallCandidate*>* candidates, NSUInt
 	if(installableCount == 0)
 	{
 		alert.messageText     = candidates.count == 1 ? @"The VS Code extension can’t be installed." : @"None of the VS Code extensions can be installed.";
-		alert.informativeText = @"Grammars, language configurations, snippets, color themes and file icon themes can be used, and some language servers. Extensions that only run other code can’t.";
+		alert.informativeText = @"Grammars, language configurations, snippets, color themes and file icon themes can be used, and some language servers and debug adapters. Extensions that only run other code can’t.";
 		[alert addButtonWithTitle:@"OK"];
 		[alert runModal];
 		return NO;

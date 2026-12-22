@@ -32,11 +32,11 @@ What is sent and checked:
 | Color themes | Themes, in **View → Theme** |
 | File icon themes | Icons for the file browser, in **Settings → Projects → File icons** |
 
-Everything else needs VS Code to run the extension's code: commands, completion, views, and so on. An extension that only has those can't be installed, unless TextMate knows its language server. For debugging with adapters that run on their own, see [Debugger](debugger.md).
+Everything else needs VS Code to run the extension's code: commands, completion, views, and so on. An extension that only has those can't be installed, unless TextMate knows its language server or debug adapter.
 
-## Language servers
+## Language servers and debug adapters
 
-A server is not used unless you choose it in **Settings → Languages** or **Settings → Language Servers**, see [Language servers](language-servers.md#servers-of-vs-code-extensions). Until then, nothing of the extension's code is run. The summary shows what the extension has, or that it can't be used.
+A server is not used unless you choose it in **Settings → Languages** or **Settings → Language Servers**, see [Language servers](language-servers.md#servers-of-vs-code-extensions). A debug adapter is used for the types in `launch.json` that it is for, and you are asked before it runs, see [Debugger](debugger.md#adapters-of-vs-code-extensions). Until then, nothing of the extension's code is run. The summary shows what the extension has, or that it can't be used.
 
 If the program is part of the extension, where it is depends on how the extension was added:
 

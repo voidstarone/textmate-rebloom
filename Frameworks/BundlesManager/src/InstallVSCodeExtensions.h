@@ -25,8 +25,8 @@ NSString* _Nullable UnpackVSCodePrograms (NSString* archive, NSString* identifie
 // where the handler gets the paths of the installed bundles. An extension that should be
 // a certain one, as it was downloaded for that, is not accepted if it isn’t.
 //
-// What is in an archive is kept in ‘storageDirectory’ if it has a language server
-// that can be used. Nothing of it is run. When bundles were installed or removed,
+// What is in an archive is kept in ‘storageDirectory’ if it has a language server or debug
+// adapter that can be used. Nothing of it is run. When bundles were installed or removed,
 // call RemoveUnusedVSCodeExtensionFolders().
 void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* _Nullable expectedIdentifier, NSString* bundlesDirectory, NSString* storageDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths));
 

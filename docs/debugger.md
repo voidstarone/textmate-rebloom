@@ -4,7 +4,7 @@ TextMate can debug a program with a debug adapter: a separate program that speak
 [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/). With Xcode
 or its command line tools installed, `lldb-dap` debugs C, C++, Objective-C and Swift
 programs. Other adapters work if they run on their own and talk over standard input and
-output. Adapters that are part of a VS Code extension's code do not.
+output, also those of some [VS Code extensions](#adapters-of-vs-code-extensions).
 
 ## Launch configurations
 
@@ -34,9 +34,10 @@ there opens the file, or offers to create it.
 }
 ```
 
-- The types `lldb-dap`, `lldb` and `cppdbg` use `lldb-dap`. `lldb` and `cppdbg` belong to
+- The types `lldb-dap`, `lldb`, `cppdbg` and `swift` use `lldb-dap`. The last three belong to
   other adapters in VS Code, so settings only those know have no effect.
-- For any other type, name the adapter with `debugAdapter`, a key of TextMate's own: a
+- Other types can have an adapter from an installed VS Code extension, see below.
+- For any other type, or to use another adapter, name the adapter with `debugAdapter`, a key of TextMate's own: a
   program, or a list with the program and its arguments, such as
   `["python3", "-m", "debugpy.adapter"]`. Programs are found as for
   [language servers](language-servers.md).
@@ -50,6 +51,21 @@ Supported variables are `${workspaceFolder}`, `${workspaceRoot}`, `${cwd}`,
 `${command:pickProcess}`, which asks for a process ID. A configuration with another one,
 such as `${input:…}`, `${config:…}`, `${selectedText}` or `${defaultBuildTask}`, is not
 started, and the message names the variable.
+
+### Adapters of VS Code extensions
+
+Installing one of these [extensions](vscode-extensions.md) is enough to use its types:
+
+| Extension | Types | Runs |
+|---|---|---|
+| `ms-python.debugpy` | `debugpy`, `python` | a part of the extension, with `python3` |
+| `xdebug.php-debug` | `php` | a script of the extension, with `node` |
+| `elixir-lsp.elixir-ls`, `jakebecker.elixir-ls` | `mix_task` | a script of the extension, needs Elixir |
+| `dart-code.dart-code` | `dart` | `dart debug_adapter` from `PATH`; not for Flutter |
+
+- The extension's own code is not run, so what it would add to a configuration is missing. For Python, set `python` to the interpreter of a virtual environment; `${command:python.interpreterPath}` is not supported.
+- Child processes of Python programs run, but are not debugged: `subProcess` is always off.
+- An update of the extension is another adapter, so you are asked again.
 
 ### What runs
 

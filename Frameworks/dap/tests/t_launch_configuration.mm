@@ -124,7 +124,7 @@ void test_microsoft_settings ()
 void test_adapter ()
 {
 	auto adapter = [](NSDictionary* settings, NSString** error){
-		return [DAPAdapter adapterForConfiguration:[[DAPLaunchConfiguration alloc] initWithDictionary:settings] workspaceFolder:@"/usr" searchPath:@"relative:/nowhere:/bin" error:error];
+		return [DAPAdapter adapterForConfiguration:[[DAPLaunchConfiguration alloc] initWithDictionary:settings] workspaceFolder:@"/usr" searchPath:@"relative:/nowhere:/bin" installedCommands:@{ @"x": @[ @"sh", @"/ext/a.sh" ], @"lldb": @[ @"sh" ], @"gone": @[ @"no-such-program", @"a" ] } error:error];
 	};
 
 	NSString* error;
@@ -142,4 +142,21 @@ void test_adapter ()
 
 	OAK_ASSERT(!adapter(@{ @"type": @"python" }, &error));
 	OAK_ASSERT([error containsString:@"python"]);
+
+	OAK_ASSERT([adapter(@{ @"type": @"x" }, &error).commandLine isEqualToString:@"/bin/sh /ext/a.sh"]);
+	OAK_ASSERT(![adapter(@{ @"type": @"lldb" }, &error).executable isEqualToString:@"/bin/sh"]);
+	OAK_ASSERT(!adapter(@{ @"type": @"gone" }, &error));
+	OAK_ASSERT([error containsString:@"no-such-program"]);
+}
+
+void test_python_child_processes ()
+{
+	for(NSString* type in @[ @"python", @"debugpy" ])
+	{
+		DAPLaunchConfiguration* configuration = [[DAPLaunchConfiguration alloc] initWithDictionary:@{ @"type": type, @"subProcess": @YES }];
+		OAK_ASSERT([configuration.requestArguments[@"subProcess"] isEqual:@NO]);
+		OAK_ASSERT([configuration.ignoredSettings isEqual:@[ @"subProcess" ]]);
+	}
+	OAK_ASSERT([[[DAPLaunchConfiguration alloc] initWithDictionary:@{ @"type": @"debugpy" }].ignoredSettings isEqual:@[ ]]);
+	OAK_ASSERT([[DAPLaunchConfiguration alloc] initWithDictionary:@{ @"type": @"lldb" }].requestArguments[@"subProcess"] == nil);
 }
