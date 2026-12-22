@@ -265,6 +265,9 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Show HTML Output",       @selector(toggleHTMLOutput:),     @"h", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl },
 				{ @"Show Split Editor",      @selector(toggleSplitEditor:)     },
 				{ @"Show Line Numbers",      @selector(toggleLineNumbers:),    @"l", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
+				{ @"Show Bookmarks",         @selector(toggleBookmarks:)       },
+				{ @"Show Breakpoints",       @selector(toggleBreakpoints:)     },
+				{ @"Show Folding Arrows",    @selector(toggleFoldingArrows:)   },
 				{ /* -------- */ },
 				{ @"Show Invisibles",        @selector(toggleShowInvisibles:), @"i", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
 				{ /* -------- */ },
@@ -1497,6 +1500,7 @@ static OakCommandPaletteItem* ProjectItem (NSString* path, NSDictionary* metadat
 		// Toggle selectors that qualify as "settings"
 		NSSet<NSString*>* settingSelectors = [NSSet setWithArray:@[
 			@"toggleSoftWrap:", @"toggleShowInvisibles:", @"toggleLineNumbers:",
+			@"toggleBookmarks:", @"toggleBreakpoints:", @"toggleFoldingArrows:",
 			@"toggleShowWrapColumn:", @"toggleShowIndentGuides:",
 			@"toggleContinuousSpellChecking:", @"toggleScrollPastEnd:",
 		]];

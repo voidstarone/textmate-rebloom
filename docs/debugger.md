@@ -73,7 +73,8 @@ Depending on the keyboard settings, hold fn for these keys. F10 and F11 are not 
 because macOS shows the desktop with F11.
 
 **Breakpoints** are toggled by clicking left of the line numbers, or with F9. The column
-for them appears when the project has a `launch.json`, or any file has a breakpoint. An
+for them appears when the project has a `launch.json`, or any file has a breakpoint.
+View → Show/Hide Breakpoints overrides that. An
 adapter can move a breakpoint to a line with code, and the dot moves too. A hollow dot is
 a breakpoint that the adapter rejected, for example because the file is not part of the
 program. The console says so as well. Breakpoints are kept until TextMate quits.
