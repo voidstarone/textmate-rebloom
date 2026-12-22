@@ -77,3 +77,57 @@ void test_install_ruby18 ()
 	OAK_ASSERT(!install_ruby18(jail.path("Other"), jail.path("missing")));
 	OAK_ASSERT(!path::exists(jail.path("Other")));
 }
+
+void test_update_ruby4_bundles ()
+{
+	std::string const old = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4";
+
+	test::jail_t jail;
+	jail.set_content("originals.txt", old + " A/lib/one\n- A/bin/added\n" + old + " B/two\n" + old + " C/three\n");
+	jail.set_content("files/A/lib/one",   "new one");
+	jail.set_content("files/A/bin/added", "added");
+	jail.set_content("files/B/two",       "new two");
+	jail.set_content("files/C/three",     "new three");
+	chmod(jail.path("files/A/bin/added").c_str(), 0755);
+
+	auto const update = [&]{ return update_ruby4_bundles(jail.path("bundles"), jail.path("files"), jail.path("originals.txt")).size(); };
+
+	// B is not installed
+	jail.set_content("bundles/A/lib/one", "old");
+	jail.set_content("bundles/C/three",   "old");
+	OAK_ASSERT_EQ(update(), 3);
+	OAK_ASSERT_EQ(path::content(jail.path("bundles/A/lib/one")), "new one");
+	OAK_ASSERT(path::is_executable(jail.path("bundles/A/bin/added")));
+	OAK_ASSERT_EQ(path::content(jail.path("bundles/C/three")), "new three");
+	OAK_ASSERT(!path::exists(jail.path("bundles/B")));
+	OAK_ASSERT_EQ(update(), 0);
+
+	// What an earlier version put there is updated
+	jail.set_content("files/A/lib/one", "newer one");
+	OAK_ASSERT_EQ(update(), 1);
+	OAK_ASSERT_EQ(path::content(jail.path("bundles/A/lib/one")), "newer one");
+
+	// A download replaced it
+	path::remove(jail.path("bundles/A"));
+	jail.set_content("bundles/A/lib/one", "old");
+	OAK_ASSERT_EQ(update(), 2);
+}
+
+void test_update_ruby4_bundles_changed_by_user ()
+{
+	std::string const old = "cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4";
+
+	test::jail_t jail;
+	jail.set_content("originals.txt", old + " A/one\n" + old + " A/two\n" + old + " B/three\n");
+	for(std::string const file : { "A/one", "A/two", "B/three" })
+	{
+		jail.set_content("files/" + file, "new");
+		jail.set_content("bundles/" + file, file == "A/two" ? "olD" : "old");
+	}
+
+	OAK_ASSERT_EQ(update_ruby4_bundles(jail.path("bundles"), jail.path("files"), jail.path("originals.txt")).size(), 0);
+	OAK_ASSERT_EQ(path::content(jail.path("bundles/A/one")), "old");
+	OAK_ASSERT_EQ(path::content(jail.path("bundles/A/two")), "olD");
+	OAK_ASSERT_EQ(path::content(jail.path("bundles/B/three")), "old");
+	OAK_ASSERT_EQ(update_ruby4_bundles(jail.path("bundles"), jail.path("files"), jail.path("missing")).size(), 0);
+}

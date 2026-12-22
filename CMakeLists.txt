@@ -27,9 +27,17 @@ add_compile_definitions(
   "REST_API=\"https://api.textmate.org\""
 )
 
-# Product identity. Debug builds keep their own ID so they run beside a release.
+# Experimental builds, which come with Ruby 4 and bundles changed to use it (arm64 only).
+option(TEXTMATE_EDGE "Build TextMate Rebloom Edge" OFF)
+
+# Product identity. Debug builds and Edge have their own ID so they run beside a release.
 set(TEXTMATE_APP_NAME "TextMate Rebloom")
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
+if(TEXTMATE_EDGE)
+  string(APPEND TEXTMATE_APP_NAME " Edge")
+endif()
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND TEXTMATE_EDGE)
+  set(TEXTMATE_BUNDLE_IDENTIFIER "com.ratbum.TextMateRebloom.Edge")
+elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
   set(TEXTMATE_BUNDLE_IDENTIFIER "com.ratbum.TextMateRebloom")
 else()
   set(TEXTMATE_BUNDLE_IDENTIFIER "com.macromates.TextMate-dev")
@@ -129,6 +137,9 @@ add_subdirectory(vendor/xdiff)
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
   add_subdirectory(vendor/ruby18)
   add_subdirectory(vendor/tidy)
+  if(TEXTMATE_EDGE)
+    add_subdirectory(vendor/ruby41)
+  endif()
 endif()
 
 # === Leaf Frameworks (no internal deps or only text) ===

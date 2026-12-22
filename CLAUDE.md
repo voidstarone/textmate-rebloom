@@ -32,6 +32,7 @@ cmake/          - CMake helper functions (TextMateHelpers.cmake)
 make                 # Incremental debug build (ASan enabled)
 make release         # Incremental release build (LTO, no ASan)
 make run             # Build debug and launch
+make edge            # Release build with Ruby 4 for bundles, own bundle ID (experimental)
 make clean           # Remove all build dirs
 make package         # Prepare release tag, then ship it end-to-end
 make publish         # Push tag, create GitHub release, update Homebrew tap

@@ -247,6 +247,20 @@ if(TARGET ruby18)
     ENTITLEMENTS "${CMAKE_SOURCE_DIR}/vendor/ruby18/ruby.entitlements")
 endif()
 
+# Ruby 4 and the bundle files that use it, see update_ruby4_bundles in BundleTools.h
+if(TARGET ruby41)
+  add_dependencies(TextMate ruby41)
+  file(GLOB_RECURSE _ruby4_files CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/vendor/bundles/ruby4/files/*")
+  set_property(TARGET TextMate APPEND PROPERTY LINK_DEPENDS "${TEXTMATE_RUBY41_STAMP}"
+    "${CMAKE_SOURCE_DIR}/vendor/bundles/ruby4/originals.txt" ${_ruby4_files})
+  add_custom_command(TARGET TextMate POST_BUILD
+    COMMAND rsync -a --delete "${TEXTMATE_RUBY41_DIR}/Ruby/4.1" "${_tools_dir}/Ruby/"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${_tools_dir}/Ruby4Bundles"
+    COMMAND rsync -a --delete "${CMAKE_SOURCE_DIR}/vendor/bundles/ruby4/files" "${CMAKE_SOURCE_DIR}/vendor/bundles/ruby4/originals.txt" "${_tools_dir}/Ruby4Bundles/")
+  textmate_codesign_file(TextMate "${CS_IDENTITY}" "${_tools_dir}/Ruby/4.1/bin/ruby"
+    ENTITLEMENTS "${CMAKE_SOURCE_DIR}/vendor/ruby18/ruby.entitlements")
+endif()
+
 # Entitlements + code signing (outer app — must be last)
 configure_file(Entitlements.plist ${CMAKE_CURRENT_BINARY_DIR}/Entitlements.plist)
 textmate_codesign(TextMate "${CS_IDENTITY}"

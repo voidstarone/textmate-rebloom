@@ -1,4 +1,4 @@
-.PHONY: all debug release clean clean-debug clean-release run package publish ship upload downloads patch minor swift-build-debug swift-build-release
+.PHONY: all debug release edge clean clean-debug clean-release clean-edge run package publish ship upload downloads patch minor swift-build-debug swift-build-release
 
 all: debug
 
@@ -25,6 +25,12 @@ CS_IDENTITY ?= -
 release: swift-build-release
 	cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DCS_IDENTITY="$(CS_IDENTITY)"
 	ninja -C build-release
+
+# Experimental: with Ruby 4, and has its own bundle ID, see vendor/bundles/ruby4
+edge:
+	Frameworks/OakSwiftUI/build.sh release build-edge
+	cmake -B build-edge -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DTEXTMATE_EDGE=ON -DCS_IDENTITY="$(CS_IDENTITY)"
+	ninja -C build-edge
 
 package:
 	@set -- $(filter patch minor,$(MAKECMDGOALS)); \
@@ -55,10 +61,13 @@ patch minor:
 run: debug
 	open build-debug/Applications/TextMate/TextMate.app
 
-clean: clean-debug clean-release
+clean: clean-debug clean-release clean-edge
 
 clean-debug:
 	rm -rf build-debug
 
 clean-release:
 	rm -rf build-release
+
+clean-edge:
+	rm -rf build-edge

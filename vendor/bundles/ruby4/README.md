@@ -1,12 +1,15 @@
 # Bundles on Ruby 4
 
-A pilot for moving the default bundles from Ruby 1.8.7 to Ruby 4.1: the Git bundle, and what it uses from Bundle Support. The patches are for the upstream repositories. Nothing installs them yet, see “Next”.
+Moves the default bundles from Ruby 1.8.7 to Ruby 4.1. So far this is the Git bundle, and what bundles share in Bundle Support. All others still use 1.8.7.
 
-- `git.patch`: textmate/git.tmbundle
-- `bundle-support.patch`: textmate/bundle-support.tmbundle
-- `plist.patch`: its submodule patsplat/plist
+It's only in TextMate Rebloom Edge, which `make edge` builds. That has Ruby 4.1 (see `vendor/ruby41`), and puts the files here in the user's bundles, at launch and after installing bundles (see `update_ruby4_bundles`). A bundle with other changes to these files is left as it is.
 
-The patched code runs with both versions. Commands use `ruby4` from Bundle Support, which runs the Ruby 4.1 in the app, or `ruby18` when the app has none.
+- `files`: the changed files
+- `originals.txt`: checksums of those they replace
+
+The changed code runs with both versions. Commands use `ruby4` from Bundle Support, which runs the Ruby 4.1 in the app, or `ruby18` when the app has none. So a TextMate without Ruby 4.1 can use the same bundles.
+
+To change something: run `tests/setup.sh`, edit the bundles in `DIR/bundles/new`, run the tests, then `update.sh DIR`.
 
 ## Test
 
@@ -25,16 +28,15 @@ The patched code runs with both versions. Commands use `ruby4` from Bundle Suppo
 
 ## Other bundles
 
-All 519 commands of the installed bundles were run in a sandbox, with 1.8.7 and 4.1.0-preview2. 322 use `ruby18`. About 100 of those fail with 4.1, when only Bundle Support has these patches:
+All 519 commands of the installed bundles were run in a sandbox, with 4.1.0-preview2 instead of 1.8.7. 322 use `ruby18`, and 43 of these still raise an exception:
 
-- `lib/tm/htmloutput.rb`, `executor.rb`, `save_current_document.rb` and `shelltokenize.rb` in Bundle Support aren't ported yet. These are behind about half of the failures: Run, Help and Preview in most bundles, Mercurial and Subversion.
-- Libraries that are gone: `jcode`, `parsedate`, `iconv`.
+- Libraries that are gone: `jcode` (Markdown, Text, TextMate), `parsedate` (Mercurial), `iconv` (SQL).
 - `String#to_a`, `each` and `collect`, mostly in Markdown.
-- “Optimize Regex Alternations” in Bundle Development gives a wrong result, or doesn't end, without an exception.
-- `osx/plist.rb` can't read binary property lists with null values, as `plutil` refuses to convert these. “Completions for Word…” in PHP has one.
+- `File.exists?`, `open("|command")`, `ERB.new` and syntax of 1.8, in single commands.
+
+“Optimize Regex Alternations” in Bundle Development gives a wrong result, or doesn't end, without an exception.
 
 ## Next
 
-- Put Ruby 4.1 in the app, once it is released.
-- Host the bundles, as an update from api.textmate.org would replace patched ones.
+- Use the final version of Ruby 4.1, once it is released.
 - `osx/keychain` needs a replacement before the bundles that use it.

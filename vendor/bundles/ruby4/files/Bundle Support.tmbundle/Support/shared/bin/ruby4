@@ -1,0 +1,9 @@
+#!/bin/sh
+
+# Runs scripts for Ruby 4 with the version that comes with TextMate, rather than
+# one the user installed. Scripts that use this must also work with ruby 1.8,
+# until all versions of TextMate that get this bundle have Ruby 4.
+
+ruby="$TM_APP_PATH/Contents/Resources/BundleTools/Ruby/4.1/bin/ruby"
+[ -x "$ruby" ] && exec "$ruby" "$@"
+exec "$(dirname "$0")/ruby18" "$@"

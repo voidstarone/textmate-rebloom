@@ -26,7 +26,15 @@ std::vector<std::string> replace_bundle_tools (std::string const& bundlesFolder,
 // it is kept as 1.8.7-intel, since the user may have added gems.
 bool install_ruby18 (std::string const& rubyFolder, std::string const& toolsFolder);
 
-// Both of the above, for the user’s managed bundles. Can be called from any thread.
+// Some versions of TextMate come with Ruby 4, and with changes to bundles so that they use it.
+// These are in «filesFolder», and the changed files’ original checksums in «originalsPath», with
+// one “«sha256» «path»” per line, or “-” for files that are added.
+//
+// A bundle is only changed if none of these files has other contents, so that it never gets half
+// of the changes. As later ones can need the earlier ones, that also ends the update.
+std::vector<std::string> update_ruby4_bundles (std::string const& bundlesFolder, std::string const& filesFolder, std::string const& originalsPath);
+
+// All of the above, for the user’s managed bundles. Can be called from any thread.
 void update_bundle_tools ();
 
 #endif /* end of include guard: BUNDLE_TOOLS_H_7QK2MZ4D */

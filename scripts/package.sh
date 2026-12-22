@@ -22,17 +22,36 @@ if [ -z "$GIT_TAG" ]; then
   echo "ERROR: HEAD is not tagged. Run make package [patch|minor] to prepare a release tag."
   exit 1
 fi
-VERSION="${GIT_TAG#v}"
-
-BUILD_DIR="build-release"
+# A tag like edge-1.1.0.7 is for an experimental release, which is built by “make edge”
+if [[ "$GIT_TAG" == edge-* ]]; then
+  EDGE=1
+  VERSION="${GIT_TAG#edge-}"
+  APP_NAME="$APP_NAME Edge"
+  FILE_NAME="$FILE_NAME-Edge"
+  BUILD_DIR="build-edge"
+else
+  EDGE=
+  VERSION="${GIT_TAG#v}"
+  BUILD_DIR="build-release"
+fi
 APP_PATH="$BUILD_DIR/Applications/TextMate/TextMate.app"
 
 # ── Build ────────────────────────────────────────────────────────────
 echo "==> Building release (v$VERSION)"
-make release CS_IDENTITY="$IDENTITY"
+if [ -n "$EDGE" ]; then
+  make edge CS_IDENTITY="$IDENTITY"
+else
+  make release CS_IDENTITY="$IDENTITY"
+fi
 
 if [ ! -d "$APP_PATH" ]; then
   echo "ERROR: $APP_PATH not found after build"
+  exit 1
+fi
+
+BUILT_VERSION=$(plutil -extract CFBundleShortVersionString raw "$APP_PATH/Contents/Info.plist")
+if [ "$BUILT_VERSION" != "$VERSION" ]; then
+  echo "ERROR: the app has version $BUILT_VERSION, but the tag is $GIT_TAG"
   exit 1
 fi
 
