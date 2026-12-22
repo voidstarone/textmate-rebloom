@@ -11,6 +11,9 @@ ruby="$dir/Ruby/4.1/bin/ruby"
 
 [[ "$(lipo -archs "$ruby")" == arm64 ]]
 
+# The revision is Ruby's own, not that of this repository
+"$ruby" -v | grep -q '^ruby 4\.1\.0preview2 (2026-12-08 master 30054fe83a)'
+
 # macOS has everything it links to, and nothing is loaded from where it was built
 if otool -L "$ruby" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib|/System)/'; then exit 1; fi
 "$ruby" -e 'exit $:.all? { |path| path.start_with?(ARGV[0]) }' "$(cd "$dir" && pwd -P)/Ruby/4.1"

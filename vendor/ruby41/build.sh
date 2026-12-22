@@ -36,6 +36,9 @@ rm -rf gems/*.gem .bundle/gems/* .bundle/specifications/*
 run () { "$@" >> "$WORK/build.log" 2>&1 || { tail -40 "$WORK/build.log" >&2; exit 1; }; }
 : > "$WORK/build.log"
 unset RUBYOPT RUBYLIB MAKEFLAGS MFLAGS CFLAGS LDFLAGS CPPFLAGS PKG_CONFIG_PATH
+# Or “ruby -v” would have the revision of the repository which the work dir is in
+export GIT_CEILING_DIRECTORIES="$(cd "$WORK" && pwd -P)"
+unset GIT_DIR GIT_WORK_TREE
 
 # Extensions are linked into the executable, so that there is one file to sign. Left out are
 # those which need libraries macOS does not have, i.e. there is no https or YAML.
