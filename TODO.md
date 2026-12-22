@@ -11,7 +11,10 @@ Left over:
 - [ ] Try it in a notarized release. So far only a debug build with ad hoc signatures was tested.
 - [ ] CocoaDialog: only `msgbox`, `ok-msgbox`, `yesno-msgbox`, `fileselect` and `progressbar` are done. Others run the original (`CocoaDialog-intel`), so third-party bundles which use them break in macOS 28.
 - [ ] Bundles that are not installed by default were not checked for Intel-only tools.
-- [ ] Ruby 1.8.7 gets no security fixes. In the long run, port the commands to a current Ruby. Those with `/usr/bin/ruby` depend on the Ruby 2.6 in macOS, which Apple says will go away.
+- [ ] Mail: “Reformat Quoted Text” already fails, as its `par` is only for i386 and PowerPC.
+- [ ] Ruby 1.8.7 can't open https addresses, as it's built without `openssl`. The Intel one had 0.9.8, which has no TLS 1.2, so the two Wikipedia commands in Hyperlink Helper failed with that as well.
+- [ ] 11 commands in Markdown and Python need `python`, and 4 in PHP and HTML need `php`. macOS no longer has these.
+- [ ] Ruby 1.8.7 gets no security fixes. Port the commands to Ruby 4.1, see the pilot with the Git bundle in `vendor/bundles/ruby4`. Those with `/usr/bin/ruby` depend on the Ruby 2.6 in macOS, which Apple says will go away.
 - [ ] `vendor/ruby18/ext/keychain.c` uses the deprecated `SecKeychain` API, as the original did.
 
 ## High
