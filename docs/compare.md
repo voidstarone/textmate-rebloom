@@ -4,7 +4,7 @@ Compare shows the differences between two folders, usually two Git worktrees of 
 
 ## Opening a comparison
 
-When the project in the front window belongs to a Git repository with more than one worktree, **Projects → Compare To** lists the other worktrees by folder name and branch. Choose one to compare it with the project's worktree. The project's worktree is always on the left, and the comparison opens on the project's folder within it. The menu item is hidden when there is no other worktree. TextMate notices worktrees being added or removed (including from its own terminal), when the project changes, and when TextMate becomes active.
+When the project in the front window belongs to a Git repository with more than one worktree, **File → Compare To** lists the other worktrees by folder name and branch. Choose one to compare it with the project's worktree. The project's worktree is always on the left, and the comparison opens on the project's folder within it. The menu item is hidden when there is no other worktree. TextMate notices worktrees being added or removed (including from its own terminal), when the project changes, and when TextMate becomes active.
 
 From the command line, run `tm-compare <left-folder> <right-folder>`, optionally with `--focus <relative-path>` to open on a folder inside them. Any two folders can be compared; without Git, every file in them is listed. Comparing the same pair again brings its window to the front.
 
@@ -14,7 +14,7 @@ Given two files rather than two folders (`tm-compare <left-file> <right-file>`, 
 
 ## Uncommitted changes
 
-**Projects → View Uncommitted Changes** shows what you haven't committed in the front window's worktree: its last commit (HEAD) on the left, the files as they are on disk on the right. That's everything `git status` lists, so staged and unstaged changes alike, and untracked files that aren't ignored. Nothing else is listed, whichever View mode is chosen. An ignored file still counts when Git lists it: one added with `git add -f` shows as new, and one you stop tracking with `git rm --cached` is compared with the copy still on disk rather than shown as deleted. The item is disabled when the front window's folder isn't in a Git work tree.
+**File → View Uncommitted Changes** shows what you haven't committed in the front window's worktree: its last commit (HEAD) on the left, the files as they are on disk on the right. That's everything `git status` lists, so staged and unstaged changes alike, and untracked files that aren't ignored. Nothing else is listed, whichever View mode is chosen. An ignored file still counts when Git lists it: one added with `git add -f` shows as new, and one you stop tracking with `git rm --cached` is compared with the copy still on disk rather than shown as deleted. The item is disabled when the front window's folder isn't in a Git work tree.
 
 The left side's header says **Last commit** and gives the commit, such as "HEAD 1a2b3c4". A deleted file is only on the left, and a new file only on the right. A change to a file's permissions alone isn't shown, as in any comparison.
 

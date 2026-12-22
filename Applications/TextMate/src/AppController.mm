@@ -136,6 +136,8 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"New",                     @selector(newDocument:),              @"n"   },
 				{ @"New File Browser",        @selector(newFileBrowser:),           @"n", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption|NSEventModifierFlagControl, .alternate = YES },
 				{ @"New Tab",                 @selector(newDocumentInTab:),         @"n", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
+				{ @"New Project…",            @selector(newProject:)                       },
+				{ @"New Worktree…",           @selector(newWorktree:)                      },
 				{ /* -------- */ },
 				{ @"Open…",                   @selector(openDocument:),             @"o"   },
 				{ @"Open Quickly…",           @selector(goToFile:),                 @"t"   },
@@ -144,6 +146,10 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 						{ @"Clear Menu", @selector(clearRecentDocuments:) },
 					}
 				},
+				{ /* -------- */ },
+				{ @"Open Project…",           @selector(showCommandPalette:),       @"P", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagShift },
+				{ @"Open Worktree",           .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateOpenWorktreeMenu:)] },
+				{ @"Add Project…",            @selector(addProject:)                       },
 				{ /* -------- */ },
 				{ @"Close",                   @selector(performClose:),             @"w"   },
 				{ @"Close Window",            @selector(performCloseWindow:),       @"W"   },
@@ -158,6 +164,11 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Save As…",                @selector(saveDocumentAs:),           @"S"   },
 				{ @"Save All",                @selector(saveAllDocuments:),         @"s", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption },
 				{ @"Revert",                  @selector(revertDocumentToSaved:)            },
+				{ /* -------- */ },
+				{ @"Compare To",              .delegate = WorktreeCompareMenu.sharedInstance, .hidden = YES, .ref = &compareToMenuItem },
+				{ @"View Uncommitted Changes", @selector(viewUncommittedChanges:)          },
+				{ @"Repository History",      @selector(openRepositoryHistory:)            },
+				{ @"Remove Worktree",         .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateRemoveWorktreeMenu:)] },
 				{ /* -------- */ },
 				{ @"Page Setup…",             @selector(runPageLayout:),                  .target = NSApp.delegate },
 				{ @"Print…",                  @selector(printDocument:),            @"p"   },
@@ -324,22 +335,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Customize Touch Bar…",   @selector(toggleTouchBarCustomizationPalette:) },
 			}
 		},
-		{ @"Projects",
-			.submenu = {
-				{ @"Open Project…", @selector(showCommandPalette:), @"P", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagShift },
-				{ /* -------- */ },
-				{ @"New Project…",    @selector(newProject:)  },
-				{ @"Add Project…",    @selector(addProject:)  },
-				{ /* -------- */ },
-				{ @"New Worktree…",   @selector(newWorktree:) },
-				{ @"Open Worktree",   .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateOpenWorktreeMenu:)]   },
-				{ @"Remove Worktree", .delegate = [MBMenuDelegate delegateUsingSelector:@selector(updateRemoveWorktreeMenu:)] },
-				{ /* -------- */ },
-				{ @"Compare To",         .delegate = WorktreeCompareMenu.sharedInstance, .hidden = YES, .ref = &compareToMenuItem },
-				{ @"Repository History", @selector(openRepositoryHistory:) },
-				{ @"View Uncommitted Changes", @selector(viewUncommittedChanges:) },
-			}
-		},
 		{ @"Navigate",
 			.submenu = {
 				{ @"Jump to Line…",              @selector(orderFrontGoToLinePanel:),      @"l" },
@@ -366,6 +361,25 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Go to Related File",         @selector(goToRelatedFile:),              .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption, .key = NSUpArrowFunctionKey },
 				{ /* -------- */ },
 				{ @"Move Focus to File Browser", @selector(moveFocus:),                    .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagOption, .key = NSTabCharacter },
+				{ /* -------- */ },
+				{ @"New File",         @selector(newDocumentInDirectory:), @"n", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagControl },
+				{ @"New Folder",       @selector(newFolder:),              @"N"   },
+				{ /* -------- */ },
+				{ @"Back",             @selector(goBack:)                         },
+				{ @"Forward",          @selector(goForward:)                      },
+				{ @"Enclosing Folder", @selector(goToParentFolder:),       .key = NSUpArrowFunctionKey },
+				{ /* -------- */ },
+				{ @"Select Document",  @selector(revealFileInProject:)            },
+				{ @"Select None",      @selector(deselectAll:),            @"A"   },
+				{ /* -------- */ },
+				{ @"Project Folder",   @selector(goToProjectFolder:),      @"P"   },
+				{ @"SCM Status",       @selector(goToSCMDataSource:),      @"Y"   },
+				{ @"Computer",         @selector(goToComputer:),           @"C"   },
+				{ @"Home",             @selector(goToHome:),               @"H"   },
+				{ @"Desktop",          @selector(goToDesktop:)                    },
+				{ /* -------- */ },
+				{ @"Go to Folder…",    @selector(orderFrontGoToFolder:)           },
+				{ @"Reload",           @selector(reload:)                         },
 			}
 		},
 		{ @"Text",
@@ -442,28 +456,6 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 				{ @"Show Debugger",          @selector(toggleDebuggerPanel:)       },
 			}
 		},
-		{ @"File Browser",
-			.submenu = {
-				{ @"New File",         @selector(newDocumentInDirectory:), @"n", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagControl },
-				{ @"New Folder",       @selector(newFolder:),              @"N"   },
-				{ /* -------- */ },
-				{ @"Back",             @selector(goBack:)                         },
-				{ @"Forward",          @selector(goForward:)                      },
-				{ @"Enclosing Folder", @selector(goToParentFolder:),       .key = NSUpArrowFunctionKey },
-				{ /* -------- */ },
-				{ @"Select Document",  @selector(revealFileInProject:),    @"r", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagControl },
-				{ @"Select None",      @selector(deselectAll:),            @"A"   },
-				{ /* -------- */ },
-				{ @"Project Folder",   @selector(goToProjectFolder:),      @"P"   },
-				{ @"SCM Status",       @selector(goToSCMDataSource:),      @"Y"   },
-				{ @"Computer",         @selector(goToComputer:),           @"C"   },
-				{ @"Home",             @selector(goToHome:),               @"H"   },
-				{ @"Desktop",          @selector(goToDesktop:)                    },
-				{ /* -------- */ },
-				{ @"Go to Folder…",    @selector(orderFrontGoToFolder:)           },
-				{ @"Reload",           @selector(reload:)                         },
-			}
-		},
 		{ @"Bundles",
 			.submenuRef = &bundlesMenu, .submenu = {
 				{ @"Select Bundle Item…", @selector(showBundleItemChooser:), @"t", .modifierFlags = NSEventModifierFlagCommand|NSEventModifierFlagControl },
@@ -521,18 +513,18 @@ void OakOpenDocuments (NSArray* paths, BOOL treatFilePackageAsFolder)
 		return;
 	_keyWindowHasBackAndForwardActions = flag;
 
-	NSMenu* textMenu        = [NSApp.mainMenu itemWithTitle:@"Text"].submenu;
-	NSMenu* fileBrowserMenu = [NSApp.mainMenu itemWithTitle:@"File Browser"].submenu;
+	NSMenu* textMenu     = [NSApp.mainMenu itemWithTitle:@"Text"].submenu;
+	NSMenu* navigateMenu = [NSApp.mainMenu itemWithTitle:@"Navigate"].submenu;
 
 	auto itemWithAction = ^NSMenuItem*(NSMenu* menu, SEL action){
 		NSInteger index = [menu indexOfItemWithTarget:nil andAction:action];
 		return index == -1 ? nil : menu.itemArray[index];
 	};
 
-	NSMenuItem* backMenuItem       = itemWithAction(fileBrowserMenu, @selector(goBack:));
-	NSMenuItem* forwardMenuItem    = itemWithAction(fileBrowserMenu, @selector(goForward:));
-	NSMenuItem* shiftLeftMenuItem  = itemWithAction(textMenu,        @selector(shiftLeft:));
-	NSMenuItem* shiftRightMenuItem = itemWithAction(textMenu,        @selector(shiftRight:));
+	NSMenuItem* backMenuItem       = itemWithAction(navigateMenu, @selector(goBack:));
+	NSMenuItem* forwardMenuItem    = itemWithAction(navigateMenu, @selector(goForward:));
+	NSMenuItem* shiftLeftMenuItem  = itemWithAction(textMenu,     @selector(shiftLeft:));
+	NSMenuItem* shiftRightMenuItem = itemWithAction(textMenu,     @selector(shiftRight:));
 
 	if(!backMenuItem || !forwardMenuItem || !shiftLeftMenuItem || !shiftRightMenuItem)
 		return;

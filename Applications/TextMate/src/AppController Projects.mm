@@ -464,9 +464,9 @@ static NSView* CreateForm (NSArray<NSArray<NSView*>*>* rows)
 	});
 }
 
-// ==================
-// = Projects menu =
-// ==================
+// ===========================
+// = Project items in File =
+// ===========================
 
 // The frontmost document window's folder, canonical, or nil.
 static NSString* FrontWindowFolder ()

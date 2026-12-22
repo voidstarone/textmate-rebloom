@@ -114,7 +114,7 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   (e.g. `.worktrees/feature`), edit a file in the worktree in TextMate: the
   comparison refreshes.
 - [ ] **Uncommitted changes.** In a worktree with an edited, a staged, a
-  deleted and a new file, choose Projects → View Uncommitted Changes: exactly
+  deleted and a new file, choose File → View Uncommitted Changes: exactly
   those four are listed, HEAD on the left. Copy one to the right: the edit is
   reverted; ⌘Z brings it back. Commit one in TextMate's terminal: it drops out.
   Close the window: `~/Library/Caches/com.macromates.TextMate.Compare/Uncommitted` is
@@ -128,7 +128,7 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   Recent Folders only.
 - [ ] **Rename and remove.** Right-click a project's worktree: Rename Project…
   changes its heading only; Remove Project takes it off the list and leaves its
-  folders; Projects → Add Project… on its folder adds it back.
+  folders; File → Add Project… on its folder adds it back.
 - [ ] **Add Project.** Add Project… on a folder of several repositories, and
   on a plain clone: each is refused with a reason. On a recent folder that
   holds a main checkout: it moves up into the projects.
@@ -150,7 +150,7 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
   window comes forward; with none open, its last-used worktree opens.
 - [ ] **New Project.** New Project… with Worktrees: the new project is listed
   at once.
-- [ ] **Projects menu.** In a project's window: Projects ▸ Open Worktree
+- [ ] **Project items in File.** In a project's window: File ▸ Open Worktree
   lists its worktrees with this one ticked, and choosing another opens it;
   Remove Worktree lists all but the main checkout. In a window that isn't a
   project, New Worktree… is disabled and both submenus say "No Project in
@@ -170,7 +170,7 @@ Use a project with a language server (e.g. TypeScript, Python, Rust).
 
 ## History
 
-- [ ] **Menu item.** In a project in a Git repository, **Projects → Repository
+- [ ] **Menu item.** In a project in a Git repository, **File → Repository
   History**: History opens on that repository; choosing it again brings the
   same window to the front.
 - [ ] **Graph.** Lines are continuous and curve at branches and merges; merges
