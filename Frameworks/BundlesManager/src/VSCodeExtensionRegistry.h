@@ -10,6 +10,7 @@ typedef NS_ERROR_ENUM(VSCodeExtensionRegistryErrorDomain, VSCodeExtensionRegistr
 	VSCodeExtensionRegistryErrorTooLarge,
 	VSCodeExtensionRegistryErrorDamaged,     // the checksum is another
 	VSCodeExtensionRegistryErrorWriting,
+	VSCodeExtensionRegistryErrorNotFound,
 };
 extern NSErrorUserInfoKey const VSCodeExtensionRegistryRetryAfterKey; // seconds, absent if unknown
 
@@ -18,6 +19,8 @@ extern NSErrorUserInfoKey const VSCodeExtensionRegistryRetryAfterKey; // seconds
 // in a file name, and texts are a single line without control characters.
 @interface VSCodeRegistryExtension : NSObject
 - (nullable instancetype)initWithNamespace:(NSString*)publisher name:(NSString*)name version:(NSString*)version;
+@property (nonatomic, readonly) NSString* publisher;
+@property (nonatomic, readonly) NSString* name;
 @property (nonatomic, readonly) NSString* identifier;  // ‘publisher.name’
 @property (nonatomic, readonly) NSString* installedIdentifier; // as Bundle’s extensionIdentifier, when installed
 @property (nonatomic, readonly) NSString* version;
@@ -47,7 +50,8 @@ extern NSErrorUserInfoKey const VSCodeExtensionRegistryRetryAfterKey; // seconds
 @property (nonatomic, readonly) NSString* name; // for display, e.g. ‘Open VSX’
 @property (nonatomic, readonly) NSString* host; // which gets to know what is searched for
 - (NSProgress*)searchFor:(NSString*)text offset:(NSUInteger)offset completionHandler:(void(^)(VSCodeRegistryPage* _Nullable page, NSError* _Nullable error))handler;
-// Checks for damage. There is no file when it fails.
+// Gets the package for this Mac if there are several. Checks for damage. There is no file
+// when it fails.
 - (NSProgress*)downloadExtension:(VSCodeRegistryExtension*)extension toURL:(NSURL*)fileURL completionHandler:(void(^)(NSError* _Nullable error))handler;
 @end
 

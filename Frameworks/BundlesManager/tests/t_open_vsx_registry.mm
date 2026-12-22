@@ -69,16 +69,23 @@ static search_result_t Search (std::string const& json, NSUInteger offset = 0)
 	return Search(&reply, @"zig", offset);
 }
 
+#if defined(__arm64__)
+static std::string const Platform = "darwin-arm64";
+#else
+static std::string const Platform = "darwin-x64";
+#endif
+
 // A nil file means that it should not have been kept
-static NSError* Download (std::string const& name, NSURL* file, NSString* checksum, url_reply_t const& package, int64_t maxSize = 1000, BOOL cancel = NO, NSString* address = nil)
+static NSError* Download (std::string const& name, NSURL* file, NSString* checksum, url_reply_t const& package, int64_t maxSize = 1000, BOOL cancel = NO, NSString* address = nil, url_reply_t const& platform = { .status = 404 })
 {
 	std::string const base = "https://open-vsx.org/api/" + name + "/file";
 	url_reply_t sum;
 	sum.data = Data(to_s(checksum));
 	StubReply(base + ".sha256", sum);
 	StubReply(base + ".vsix", package);
+	StubReply("https://open-vsx.org/api/test/" + name + "/" + Platform + "/1.0", platform);
 
-	VSCodeRegistryExtension* extension = [[VSCodeRegistryExtension alloc] initWithNamespace:@"test" name:@"foo" version:@"1.0"];
+	VSCodeRegistryExtension* extension = [[VSCodeRegistryExtension alloc] initWithNamespace:@"test" name:to_ns(name) version:@"1.0"];
 	extension.downloadURL = [NSURL URLWithString:address ?: to_ns(base + ".vsix")];
 	extension.checksumURL = [NSURL URLWithString:to_ns(base + ".sha256")];
 
@@ -269,4 +276,39 @@ void test_newer_versions ()
 	OAK_ASSERT(![extension isNewerThanVersion:@"1.10.0"]);
 	OAK_ASSERT(![extension isNewerThanVersion:@"1.11"]);
 	OAK_ASSERT([extension isNewerThanVersion:@"99999999999999999999999999"]); // can’t be compared
+}
+
+void test_download_for_platform ()
+{
+	test::jail_t jail;
+	NSURL* file = [NSURL fileURLWithPath:to_ns(jail.path("x.vsix"))];
+	url_reply_t other, package, checksum, reply;
+	other.data    = Data("for another platform");
+	package.data  = Data("for this Mac");
+	checksum.data = Data(SHA256(package.data));
+	StubReply("https://open-vsx.org/api/mac/file.vsix", package);
+	StubReply("https://open-vsx.org/api/mac/file.sha256", checksum);
+
+	auto json = [](std::string const& name, std::string const& version){
+		return Data("{\"namespace\":\"test\",\"name\":\"" + name + "\",\"version\":\"" + version + "\",\"files\":{\"download\":\"https://open-vsx.org/api/mac/file.vsix\",\"sha256\":\"https://open-vsx.org/api/mac/file.sha256\"}}");
+	};
+	NSString* const otherChecksum = to_ns(SHA256(other.data));
+
+	reply.data = json("native", "1.0");
+	OAK_ASSERT(Download("native", file, otherChecksum, other, 1000, NO, nil, reply) == nil);
+	OAK_ASSERT([[NSData dataWithContentsOfURL:file] isEqual:package.data]);
+	OAK_ASSERT_EQ(RequestsTo(@"https://open-vsx.org/api/native/file").count, 0);
+	[NSFileManager.defaultManager removeItemAtURL:file error:nil];
+
+	// Not what was asked for
+	for(NSData* data in @[ json("other", "1.0"), json("mismatch", "2.0"), Data("[]"), Data("") ])
+	{
+		reply.data = data;
+		OAK_ASSERT_EQ(Download("mismatch", file, otherChecksum, other, 1000, NO, nil, reply).code, (NSInteger)VSCodeExtensionRegistryErrorBadReply);
+	}
+
+	// The package may be for another platform, so it is not used when the server can’t tell
+	reply = { };
+	reply.status = 503;
+	OAK_ASSERT_EQ(Download("unavailable", file, otherChecksum, other, 1000, NO, nil, reply).code, (NSInteger)VSCodeExtensionRegistryErrorServer);
 }

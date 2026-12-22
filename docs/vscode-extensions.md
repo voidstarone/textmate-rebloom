@@ -19,6 +19,7 @@ What is sent and checked:
 - What you type is sent to open-vsx.org when you pause typing. Nothing is sent while the field is empty or **Only search installed** is on. Which extensions you have installed is not sent, nor are cookies or the version of TextMate. As with any website, the server sees your IP address.
 - Connections are encrypted and go only to open-vsx.org and openvsx.eclipsecontent.org, which has the files. Downloads are limited to 250 MB.
 - A download is compared with the SHA-256 checksum published with it, which detects a damaged download. The checksum is from the same server, so it does not prove who made the extension.
+- If an extension has several packages, TextMate asks for the one for your Mac's processor. Otherwise the package for all platforms is used.
 - Language servers that are part of an extension can't be used when it is installed this way, see below.
 
 ## What is converted

@@ -27,6 +27,8 @@ static NSError* ErrorForStatus (NSHTTPURLResponse* response)
 		NSString* when = seconds > 0 ? [NSString stringWithFormat:@"Try again in %ld second%s.", seconds, seconds == 1 ? "" : "s"] : @"Try again later.";
 		return MakeError(VSCodeExtensionRegistryErrorRateLimited, [@"Too many requests were made. " stringByAppendingString:when], seconds > 0 ? @{ VSCodeExtensionRegistryRetryAfterKey: @(seconds) } : @{ });
 	}
+	if(response.statusCode == 404)
+		return MakeError(VSCodeExtensionRegistryErrorNotFound, @"The server does not have it.");
 	return MakeError(VSCodeExtensionRegistryErrorServer, [NSString stringWithFormat:@"The server replied with an error (%ld).", response.statusCode]);
 }
 

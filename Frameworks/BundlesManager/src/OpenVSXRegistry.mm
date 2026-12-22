@@ -130,7 +130,47 @@ static NSString* ChecksumFromData (NSData* data)
 	return range.location == NSNotFound ? nil : [[text substringWithRange:range] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
 }
 
+// Search results have the package of any one platform when there are several.
+- (NSURL*)URLForPackageOfExtension:(VSCodeRegistryExtension*)extension
+{
+#if defined(__arm64__)
+	NSString* const platform = @"darwin-arm64";
+#else
+	NSString* const platform = @"darwin-x64";
+#endif
+	// All parts were checked to be safe in a path
+	return [NSURL URLWithString:[NSString stringWithFormat:@"https://%@/api/%@/%@/%@/%@", kHost, extension.publisher, extension.name, platform, extension.version]];
+}
+
 - (NSProgress*)downloadExtension:(VSCodeRegistryExtension*)extension toURL:(NSURL*)fileURL completionHandler:(void(^)(NSError*))handler
+{
+	NSProgress* progress = [NSProgress discreteProgressWithTotalUnitCount:-1];
+	__block NSProgress* current;
+	progress.cancellationHandler = ^{ dispatch_async(dispatch_get_main_queue(), ^{ [current cancel]; }); };
+
+	current = [_session getURL:[self URLForPackageOfExtension:extension] toFile:nil maxSize:kMaxReplySize completionHandler:^(TransferResult* result, NSError* error){
+		VSCodeRegistryExtension* package = extension;
+		if(progress.isCancelled)
+			error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+		else if([error.domain isEqualToString:VSCodeExtensionRegistryErrorDomain] && error.code == VSCodeExtensionRegistryErrorNotFound)
+			error = nil; // the same for all platforms, or there is none for this one
+		else if(!error)
+		{
+			package = [self extensionFromJSON:As<NSDictionary>([NSJSONSerialization JSONObjectWithData:result.data options:0 error:nil])];
+			if(![package.installedIdentifier isEqualToString:extension.installedIdentifier] || ![package.version isEqualToString:extension.version])
+				error = MakeError(VSCodeExtensionRegistryErrorBadReply, @"The reply could not be understood.");
+		}
+		if(error)
+			return handler(error);
+
+		current = [self downloadPackage:package toURL:fileURL completionHandler:handler];
+		[progress addChild:current withPendingUnitCount:1];
+		progress.totalUnitCount = 1;
+	}];
+	return progress;
+}
+
+- (NSProgress*)downloadPackage:(VSCodeRegistryExtension*)extension toURL:(NSURL*)fileURL completionHandler:(void(^)(NSError*))handler
 {
 	// The checksum goes first, so that nothing is downloaded that can’t be checked
 	NSProgress* progress = [NSProgress discreteProgressWithTotalUnitCount:-1];

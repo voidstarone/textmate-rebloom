@@ -34,6 +34,8 @@ static NSString* SingleLine (NSString* text, NSUInteger maxLength)
 		return nil;
 	if(self = [super init])
 	{
+		_publisher   = publisher;
+		_name        = name;
 		_identifier  = [NSString stringWithFormat:@"%@.%@", publisher, name];
 		_installedIdentifier = [VSCodeExtension identifierForExtensionNamed:name publisher:publisher];
 		_version     = version;
