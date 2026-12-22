@@ -119,7 +119,7 @@ static NSError* ConversionError (NSString* format, ...)
 // =============
 
 // Scopes of languages that snippets are written for without the extension having a grammar
-static NSString* ScopeForKnownLanguage (NSString* languageId)
+static NSDictionary<NSString*, NSString*>* ListedLanguageScopes ()
 {
 	static NSDictionary* const scopes = @{
 		@"bat":             @"source.batchfile",
@@ -155,7 +155,12 @@ static NSString* ScopeForKnownLanguage (NSString* languageId)
 		@"xml":             @"text.xml",
 		@"xsl":             @"text.xml.xsl",
 	};
-	if(NSString* scope = scopes[languageId])
+	return scopes;
+}
+
+static NSString* ScopeForKnownLanguage (NSString* languageId)
+{
+	if(NSString* scope = ListedLanguageScopes()[languageId])
 		return scope;
 
 	// Must not add anything to the selector it becomes a part of
@@ -446,6 +451,42 @@ static NSDictionary* SettingsFromConfiguration (NSDictionary* config)
 	return res;
 }
 
+// ===================
+// = Editor Defaults =
+// ===================
+
+// The languages of a key such as ‘[c][cpp]’. Empty for a setting that is not limited to languages.
+static NSArray<NSString*>* LanguagesFromOverrideKey (NSString* key)
+{
+	static NSRegularExpression* const whole = [NSRegularExpression regularExpressionWithPattern:@"\\A(?:\\[[^\\[\\]]+\\])+\\z" options:0 error:nil];
+	if(![whole firstMatchInString:key options:0 range:NSMakeRange(0, key.length)])
+		return @[ ];
+	NSString* inner = [key substringWithRange:NSMakeRange(1, key.length-2)];
+	return [inner componentsSeparatedByString:@"]["];
+}
+
+static NSNumber* AsNumber (id obj)  { return [obj isKindOfClass:NSNumber.class] ? obj : nil; }
+static NSNumber* AsBoolean (id obj) { return obj == (id)kCFBooleanTrue || obj == (id)kCFBooleanFalse ? obj : nil; }
+
+// What VS Code uses for the language unless the user has settings. Only those with a counterpart.
+static NSDictionary* EditorDefaults (NSDictionary* overrides)
+{
+	NSMutableDictionary* res = [NSMutableDictionary dictionary];
+
+	NSNumber* tabSize = AsNumber(overrides[@"editor.tabSize"]);
+	if(!AsBoolean(tabSize) && 1 <= tabSize.integerValue && tabSize.integerValue <= 32)
+		res[@"tabSize"] = @(tabSize.integerValue);
+
+	res[@"softTabs"] = AsBoolean(overrides[@"editor.insertSpaces"]);
+
+	NSString* wordWrap = AsString(overrides[@"editor.wordWrap"]);
+	if([@[ @"on", @"wordWrapColumn", @"bounded" ] containsObject:wordWrap])
+		res[@"softWrap"] = @YES;
+	else if([wordWrap isEqualToString:@"off"])
+		res[@"softWrap"] = @NO;
+	return res;
+}
+
 // ==========
 // = Themes =
 // ==========
@@ -476,6 +517,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 @interface VSCodeConversion ()
 @property (nonatomic, readwrite) NSUInteger grammarCount;
 @property (nonatomic, readwrite) NSUInteger settingsCount;
+@property (nonatomic, readwrite) NSUInteger editorDefaultsCount;
 @property (nonatomic, readwrite) NSUInteger snippetCount;
 @property (nonatomic, readwrite) NSUInteger themeCount;
 @property (nonatomic, readwrite) NSUInteger iconThemeCount;
@@ -499,7 +541,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 - (NSArray<NSString*>*)scopes         { return _mutableScopes; }
 - (NSArray<NSString*>*)disabledScopes { return _mutableDisabledScopes; }
 - (NSArray<NSString*>*)problems       { return _mutableProblems; }
-- (BOOL)isEmpty                       { return _grammarCount + _settingsCount + _snippetCount + _themeCount + _iconThemeCount == 0; }
+- (BOOL)isEmpty                       { return _grammarCount + _settingsCount + _editorDefaultsCount + _snippetCount + _themeCount + _iconThemeCount == 0; }
 @end
 
 // ================
@@ -676,6 +718,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 
 	if(![self writeGrammarsWithWriter:writer scopeProviders:scopeProviders conversion:conversion error:error]
 	|| ![self writeSettingsWithWriter:writer conversion:conversion error:error]
+	|| ![self writeEditorDefaultsWithWriter:writer conversion:conversion error:error]
 	|| ![self writeSnippetsWithWriter:writer menuItems:menuItems conversion:conversion error:error]
 	|| ![self writeThemesWithWriter:writer conversion:conversion error:error]
 	|| ![self writeIconThemesToFolder:[path stringByAppendingPathComponent:@"Icon Themes"] conversion:conversion error:error])
@@ -862,6 +905,48 @@ static NSDictionary* WithDefaultState (NSDictionary* plist, BOOL offByDefault)
 			if(![writer writeItem:WithDefaultState(plist, offByDefault) folder:@"Preferences" extension:@"tmPreferences" error:error])
 				return NO;
 		}
+	}
+	return YES;
+}
+
+// Used for documents whose settings have nothing about it, see editor_defaults_t.
+- (BOOL)writeEditorDefaultsWithWriter:(VSCodeBundleWriter*)writer conversion:(VSCodeConversion*)conversion error:(NSError**)error
+{
+	NSDictionary* overrides = AsDictionary(_contributes[@"configurationDefaults"]);
+	NSDictionary* languages = self.languages;
+
+	NSMutableDictionary<NSString*, NSMutableDictionary*>* defaults = [NSMutableDictionary dictionary];
+	for(NSString* key in [overrides.allKeys sortedArrayUsingSelector:@selector(compare:)])
+	{
+		NSDictionary* settings = EditorDefaults(AsDictionary(overrides[key]));
+		if(!settings.count)
+			continue;
+		for(NSString* languageId in LanguagesFromOverrideKey(key))
+		{
+			defaults[languageId] = defaults[languageId] ?: [NSMutableDictionary dictionary];
+			[defaults[languageId] addEntriesFromDictionary:settings];
+		}
+	}
+
+	for(NSString* languageId in [defaults.allKeys sortedArrayUsingSelector:@selector(compare:)])
+	{
+		// One of the extension’s own without a grammar, e.g. for its output, is not used in TextMate
+		NSString* ownScope = [self scopeForLanguage:languageId];
+		if(!ownScope && languages[languageId] && !ListedLanguageScopes()[languageId])
+			continue;
+		NSString* scope = ownScope ?: ScopeForKnownLanguage(languageId);
+		if(!scope)
+			continue;
+
+		NSDictionary* plist = @{
+			@"name":     [NSString stringWithFormat:@"Editor Defaults (%@)", languageId],
+			@"uuid":     [self uuidForItem:[@"editor-defaults/" stringByAppendingString:languageId]],
+			@"scope":    scope,
+			@"settings": @{ @"editorDefaults": defaults[languageId] },
+		};
+		if(![writer writeItem:WithDefaultState(plist, [conversion.disabledScopes containsObject:scope]) folder:@"Preferences" extension:@"tmPreferences" error:error])
+			return NO;
+		conversion.editorDefaultsCount += 1;
 	}
 	return YES;
 }

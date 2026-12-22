@@ -2,6 +2,7 @@
 #import "OakDocumentController.h"
 #import "OakDocumentEditor.h"
 #import "EncodingView.h"
+#import "editor_defaults.h"
 #import "Printing.h"
 #import "merge.h"
 #import <FileBrowser/FileItemImage.h>
@@ -298,8 +299,9 @@ static void* kDocumentEditedObserverContext = &kDocumentEditedObserverContext;
 
 	if(updateIndent)
 	{
-		self.tabSize = std::max(1, settings.get(kSettingsTabSizeKey, 4));
-		self.softTabs = settings.get(kSettingsSoftTabsKey, false);
+		editor_defaults_t const defaults = editor_defaults(to_s(_fileType));
+		self.tabSize = std::max(1, settings.get(kSettingsTabSizeKey, defaults.tab_size));
+		self.softTabs = settings.get(kSettingsSoftTabsKey, defaults.soft_tabs);
 	}
 }
 

@@ -27,6 +27,7 @@ What is sent and checked:
 |---|---|
 | Grammars, also those injected into other grammars | Language grammars, with the file types and first line pattern of the extension's language |
 | Language configurations | Settings for comments, bracket highlighting, typing pairs, indentation, folding, and what Return inserts (“on enter” rules) |
+| Editor defaults for a language | Tab size, soft tabs, and soft wrap, for files whose `.tm_properties` settings have nothing about it |
 | Snippets | Snippets with the same tab triggers, limited to the same languages |
 | Color themes | Themes, in **View → Theme** |
 | File icon themes | Icons for the file browser, in **Settings → Projects → File icons** |
@@ -38,7 +39,8 @@ Such a server is not used unless you choose it in **Settings → Languages** or 
 Some details differ:
 
 - Rules with an invalid regular expression are ignored, and the summary gives their number. TextMate uses the same regular expression library as VS Code (Oniguruma), so this should be rare.
-- Semantic highlighting colors are not converted.
+- Semantic highlighting colors are not converted, as TextMate has no semantic highlighting.
+- Of the editor defaults, those for all languages are ignored, and so is formatting on save, which would change files without you having asked for it.
 - In snippets, variables for the date, clipboard, and the like run a shell command. Transforms on these are dropped. Code in backticks, which TextMate would run, is inserted as text as in VS Code.
 
 ## "On enter" rules

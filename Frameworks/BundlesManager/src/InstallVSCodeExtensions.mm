@@ -150,6 +150,8 @@ static NSString* Describe (VSCodeInstallCandidate* candidate)
 		[parts addObject:Count(conversion.grammarCount, @"grammar")];
 	if(conversion.settingsCount)
 		[parts addObject:Count(conversion.settingsCount, @"language configuration")];
+	if(conversion.editorDefaultsCount)
+		[parts addObject:[NSString stringWithFormat:@"tab and wrap settings for %@", Count(conversion.editorDefaultsCount, @"language")]];
 	if(conversion.snippetCount)
 		[parts addObject:Count(conversion.snippetCount, @"snippet")];
 	if(conversion.themeCount)

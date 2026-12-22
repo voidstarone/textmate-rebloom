@@ -9,3 +9,4 @@ target_link_libraries(document PUBLIC
 
 textmate_add_tests(document)
 textmate_add_serial_tests(document LanguageParser t_language_parser.cc)
+textmate_add_serial_tests(document EditorDefaults t_editor_defaults.cc)

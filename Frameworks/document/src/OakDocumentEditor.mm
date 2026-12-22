@@ -1,6 +1,7 @@
 #import "OakDocumentEditor.h"
 #import "OakDocument Private.h"
 #import "clipboard.h"
+#import "editor_defaults.h"
 #import <OakAppKit/OakPasteboard.h>
 #import <settings/settings.h>
 #import <ns/ns.h>
@@ -56,7 +57,7 @@ static int32_t const NSWrapColumnWindowWidth = 0;
 		_font = fontName ? [NSFont fontWithName:fontName size:fontSize] : [NSFont userFixedPitchFontOfSize:fontSize];
 		_fontScaleFactor = scale;
 
-		bool softWrap     = settings.get(kSettingsSoftWrapKey, false);
+		bool softWrap     = settings.get(kSettingsSoftWrapKey, editor_defaults(to_s(_document.fileType)).soft_wrap);
 		size_t wrapColumn = settings.get(kSettingsWrapColumnKey, NSWrapColumnWindowWidth);
 
 		theme_ptr theme = parse_theme(bundles::lookup(to_s(themeUUID)));

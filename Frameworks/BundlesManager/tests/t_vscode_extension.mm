@@ -301,3 +301,45 @@ void test_vscode_grammar_with_other_scope_for_the_language ()
 		OAK_ASSERT(languages->with_scope("source.my-scss")->parser != nullptr); // there is no other
 	});
 }
+
+void test_vscode_editor_defaults ()
+{
+	test::jail_t jail;
+	jail.set_content("ext/package.json", "{ \"name\": \"Defaults\", \"publisher\": \"Test\", \"engines\": { \"vscode\": \"*\" }, \"contributes\": { "
+		"\"languages\": [ { \"id\": \"foo\" }, { \"id\": \"foo-output\" }, { \"id\": \"cpp\" } ], "
+		"\"grammars\": [ { \"language\": \"foo\", \"scopeName\": \"source.foo\", \"path\": \"g.json\" } ], "
+		"\"configurationDefaults\": { "
+		"\"[foo]\": { \"editor.tabSize\": 2, \"editor.insertSpaces\": true, \"editor.formatOnSave\": true }, "
+		"\"[cpp][python]\": { \"editor.wordWrap\": \"on\", \"editor.tabSize\": true }, "
+		"\"[foo-output]\": { \"editor.wordWrap\": \"on\" }, " // no grammar
+		"\"[go]\": { \"editor.formatOnSave\": true }, \"[rust]\": 1, \"[a, *]\": { \"editor.tabSize\": 2 }, \"[css\": { \"editor.tabSize\": 2 }, "
+		"\"editor.tabSize\": 8 } } }"); // for all languages
+	jail.set_content("ext/g.json", "{ \"scopeName\": \"x\", \"patterns\": [ ] }");
+
+	VSCodeConversion* conversion = Convert(jail);
+	OAK_ASSERT_EQ(conversion.editorDefaultsCount, 3);
+	OAK_ASSERT_EQ(conversion.settingsCount, 0);
+
+	std::string const path = jail.path("Bundles");
+	WithBundles({ path }, ^{
+		auto defaults = [](std::string const& scope){ return to_s(bundles::value_for_setting("editorDefaults", scope)); };
+		OAK_ASSERT_EQ(defaults("source.foo"), to_s(plist::parse_ascii("{ tabSize = 2; softTabs = :true; }")));
+		OAK_ASSERT_EQ(defaults("source.c++"), to_s(plist::parse_ascii("{ softWrap = :true; }")));
+		OAK_ASSERT_EQ(defaults("source.python"), defaults("source.c++"));
+		for(std::string const& scope : { "source.foo-output", "source.go", "source.rust", "source.css", "text.plain" })
+			OAK_ASSERT(plist::equal(bundles::value_for_setting("editorDefaults", scope), plist::any_t()));
+	});
+
+	// Off with the grammar, when another bundle has the language
+	test::jail_t other;
+	other.set_content("ext/package.json", "{ \"name\": \"Defaults\", \"publisher\": \"Test\", \"engines\": { \"vscode\": \"*\" }, \"contributes\": { "
+		"\"grammars\": [ { \"language\": \"foo\", \"scopeName\": \"source.foo\", \"path\": \"g.json\" } ], \"configurationDefaults\": { \"[foo]\": { \"editor.tabSize\": 2 } } } }");
+	other.set_content("ext/g.json", "{ \"scopeName\": \"x\", \"patterns\": [ ] }");
+	OAK_ASSERT_EQ(Convert(other, @{ @"source.foo": [NSSet setWithObject:NSUUID.UUID] }).disabledScopes.count, 1);
+	std::string const otherPath = other.path("Bundles");
+	WithBundles({ otherPath }, ^{
+		auto const items = bundles::query(bundles::kFieldName, "Editor Defaults (foo)", scope::wildcard, bundles::kItemTypeSettings, oak::uuid_t(), false, true);
+		OAK_ASSERT_EQ(items.size(), 1);
+		OAK_ASSERT(items.front()->disabled());
+	});
+}

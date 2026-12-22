@@ -4,6 +4,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface VSCodeConversion : NSObject
 @property (nonatomic, readonly) NSUInteger grammarCount;
 @property (nonatomic, readonly) NSUInteger settingsCount;       // languages with comment markers, bracket pairs, etc.
+@property (nonatomic, readonly) NSUInteger editorDefaultsCount; // languages with a tab size, soft tabs or soft wrap
 @property (nonatomic, readonly) NSUInteger snippetCount;
 @property (nonatomic, readonly) NSUInteger themeCount;
 @property (nonatomic, readonly) NSUInteger iconThemeCount;
@@ -14,8 +15,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 // An unpacked VS Code extension, which can be written as a TextMate bundle. Only
-// its declarative parts (grammars, language configurations, snippets, color themes
-// and file icon themes) have a counterpart, its code is never run.
+// its declarative parts (grammars, language configurations, editor defaults, snippets,
+// color themes and file icon themes) have a counterpart, its code is never run.
 @interface VSCodeExtension : NSObject
 @property (nonatomic, readonly) NSString* identifier;                       // ‘publisher.name’, safe to use as file name
 @property (nonatomic, readonly) NSString* name;
