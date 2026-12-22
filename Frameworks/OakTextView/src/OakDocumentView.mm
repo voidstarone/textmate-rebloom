@@ -31,6 +31,10 @@ static NSString* const kBreakpointsColumnIdentifier = @"breakpoints";
 static NSString* const kBookmarksColumnIdentifier = @"bookmarks";
 static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 
+static NSString* const kUserDefaultsDisableBookmarksKey     = @"DocumentView Disable Bookmarks";
+static NSString* const kUserDefaultsDisableFoldingArrowsKey = @"DocumentView Disable Folding Arrows";
+static NSString* const kUserDefaultsShowBreakpointsKey      = @"DocumentView Show Breakpoints"; // unset: only when useful
+
 @interface OakDocumentView () <NSAccessibilityGroup, GutterViewDelegate, GutterViewColumnDataSource, GutterViewColumnDelegate, OTVStatusBarDelegate>
 {
 	NSScrollView* gutterScrollView;
@@ -51,6 +55,7 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	NSUInteger _probeGeneration;
 	BOOL _redrawScheduled;
 	NSArray<NSNumber*>* _executionLines;
+	NSNumber* _breakpointsColumnOverride; // nil: shown only when useful
 }
 @property (nonatomic, readonly) OTVStatusBar* statusBar;
 @property (nonatomic) SymbolChooser* symbolChooser;
@@ -88,6 +93,12 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		[gutterView setVisibility:NO forColumnWithIdentifier:kBreakpointsColumnIdentifier];
 		if([NSUserDefaults.standardUserDefaults boolForKey:@"DocumentView Disable Line Numbers"])
 			[gutterView setVisibility:NO forColumnWithIdentifier:GVLineNumbersColumnIdentifier];
+		if([NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableBookmarksKey])
+			[gutterView setVisibility:NO forColumnWithIdentifier:kBookmarksColumnIdentifier];
+		if([NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsDisableFoldingArrowsKey])
+			[gutterView setVisibility:NO forColumnWithIdentifier:kFoldingsColumnIdentifier];
+		if([NSUserDefaults.standardUserDefaults objectForKey:kUserDefaultsShowBreakpointsKey])
+			_breakpointsColumnOverride = @([NSUserDefaults.standardUserDefaults boolForKey:kUserDefaultsShowBreakpointsKey]);
 		[gutterView setTranslatesAutoresizingMaskIntoConstraints:NO];
 
 		gutterScrollView = [[NSScrollView alloc] initWithFrame:NSZeroRect];
@@ -429,10 +440,60 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 	else	[NSUserDefaults.standardUserDefaults setObject:@YES forKey:@"DocumentView Disable Line Numbers"];
 }
 
+- (void)setVisibility:(BOOL)flag forGutterColumnWithIdentifier:(NSString*)columnIdentifier
+{
+	if(flag == [gutterView visibilityForColumnWithIdentifier:columnIdentifier])
+		return;
+	[gutterView setVisibility:flag forColumnWithIdentifier:columnIdentifier];
+	[gutterView setNeedsDisplay:YES];
+}
+
+- (BOOL)showsBookmarks
+{
+	return [gutterView visibilityForColumnWithIdentifier:kBookmarksColumnIdentifier];
+}
+
+- (void)setShowsBookmarks:(BOOL)flag
+{
+	[self setVisibility:flag forGutterColumnWithIdentifier:kBookmarksColumnIdentifier];
+}
+
+- (IBAction)toggleBookmarks:(id)sender
+{
+	self.showsBookmarks = !self.showsBookmarks;
+	if(self.showsBookmarks)
+			[NSUserDefaults.standardUserDefaults removeObjectForKey:kUserDefaultsDisableBookmarksKey];
+	else	[NSUserDefaults.standardUserDefaults setBool:YES forKey:kUserDefaultsDisableBookmarksKey];
+}
+
+- (BOOL)showsFoldingArrows
+{
+	return [gutterView visibilityForColumnWithIdentifier:kFoldingsColumnIdentifier];
+}
+
+- (void)setShowsFoldingArrows:(BOOL)flag
+{
+	[self setVisibility:flag forGutterColumnWithIdentifier:kFoldingsColumnIdentifier];
+}
+
+- (IBAction)toggleFoldingArrows:(id)sender
+{
+	self.showsFoldingArrows = !self.showsFoldingArrows;
+	if(self.showsFoldingArrows)
+			[NSUserDefaults.standardUserDefaults removeObjectForKey:kUserDefaultsDisableFoldingArrowsKey];
+	else	[NSUserDefaults.standardUserDefaults setBool:YES forKey:kUserDefaultsDisableFoldingArrowsKey];
+}
+
 - (BOOL)validateMenuItem:(NSMenuItem*)aMenuItem
 {
 	if([aMenuItem action] == @selector(toggleLineNumbers:))
 		[aMenuItem setTitle:[gutterView visibilityForColumnWithIdentifier:GVLineNumbersColumnIdentifier] ? @"Hide Line Numbers" : @"Show Line Numbers"];
+	else if([aMenuItem action] == @selector(toggleBookmarks:))
+		[aMenuItem setTitle:self.showsBookmarks ? @"Hide Bookmarks" : @"Show Bookmarks"];
+	else if([aMenuItem action] == @selector(toggleBreakpoints:))
+		[aMenuItem setTitle:[gutterView visibilityForColumnWithIdentifier:kBreakpointsColumnIdentifier] ? @"Hide Breakpoints" : @"Show Breakpoints"];
+	else if([aMenuItem action] == @selector(toggleFoldingArrows:))
+		[aMenuItem setTitle:self.showsFoldingArrows ? @"Hide Folding Arrows" : @"Show Folding Arrows"];
 	else if([aMenuItem action] == @selector(toggleBreakpoint:))
 	{
 		[aMenuItem setTitle:[self hasBreakpointAtLine:self.caretLine] ? @"Remove Breakpoint" : @"Add Breakpoint"];
@@ -861,12 +922,24 @@ static NSString* const kFoldingsColumnIdentifier  = @"foldings";
 		[_textView setNeedsDisplay:YES];
 	_executionLines = executionLines;
 
-	BOOL const visible = _showsBreakpoints || executionLines.count || [self.document linesWithMarksOfType:OakDocumentBreakpointIdentifier].count;
-	if(visible != [gutterView visibilityForColumnWithIdentifier:kBreakpointsColumnIdentifier])
-	{
-		[gutterView setVisibility:visible forColumnWithIdentifier:kBreakpointsColumnIdentifier];
-		[gutterView setNeedsDisplay:YES];
-	}
+	BOOL const visible = _breakpointsColumnOverride ? _breakpointsColumnOverride.boolValue : self.breakpointsColumnIsUseful;
+	[self setVisibility:visible forGutterColumnWithIdentifier:kBreakpointsColumnIdentifier];
+}
+
+- (BOOL)breakpointsColumnIsUseful
+{
+	return _showsBreakpoints || _executionLines.count || [self.document linesWithMarksOfType:OakDocumentBreakpointIdentifier].count;
+}
+
+// Choosing what would be shown anyway goes back to showing the column only when useful.
+- (IBAction)toggleBreakpoints:(id)sender
+{
+	BOOL const visible = ![gutterView visibilityForColumnWithIdentifier:kBreakpointsColumnIdentifier];
+	_breakpointsColumnOverride = visible == self.breakpointsColumnIsUseful ? nil : @(visible);
+	if(_breakpointsColumnOverride)
+			[NSUserDefaults.standardUserDefaults setBool:visible forKey:kUserDefaultsShowBreakpointsKey];
+	else	[NSUserDefaults.standardUserDefaults removeObjectForKey:kUserDefaultsShowBreakpointsKey];
+	[self updateDebuggerMarks];
 }
 
 - (NSUInteger)caretLine

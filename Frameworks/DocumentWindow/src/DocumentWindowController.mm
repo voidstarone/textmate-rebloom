@@ -2665,7 +2665,7 @@ static NSDictionary* ContextDocument(OakDocument* document)
 		{ @"Close Tabs to the Right",  @selector(takeTabsToCloseFrom:),                                                                  .representedObject = rightSideTabs },
 		{ @"Close Tabs to the Left",   @selector(takeTabsToCloseFrom:),    .modifierFlags = NSEventModifierFlagOption, .alternate = YES, .representedObject = leftSideTabs  },
 		{ /* -------- */ },
-		{ @"Sticky",                   @selector(toggleSticky:),           .representedObject = clickedTab    },
+		{ @"Pin Tab",                  @selector(toggleSticky:),           .representedObject = clickedTab    },
 	};
 
 	NSMenu* menu = MBCreateMenu(items);

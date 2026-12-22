@@ -678,6 +678,8 @@ static NSMutableDictionary* MutableTheme (plist::dictionary_t const& value)
 	_preview = [[ThemePreviewView alloc] initWithFrame:NSMakeRect(0, 0, 730, 800)];
 	_preview.hideStatusBar = YES;
 	_preview.showsLineNumbers = YES;
+	_preview.showsBookmarks = YES;
+	_preview.showsFoldingArrows = YES;
 	_preview.accessibilityLabel = @"Live TextMate preview";
 	_preview.textView.delegate = self;
 	_sampleEdits = [NSMutableDictionary dictionary];

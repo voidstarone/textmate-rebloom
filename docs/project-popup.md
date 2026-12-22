@@ -23,7 +23,7 @@ each worktree beside it, every one in a folder of its own:
 
 The list of projects is fixed: a folder becomes a project only when you make it
 one, so opening other folders doesn't add to it. **New Project…** (with
-Worktrees) registers the project it creates. **Projects → Add Project…** (also in
+Worktrees) registers the project it creates. **File → Add Project…** (also in
 the popup's **…** menu, and as **Add as Project…** on a recent folder) registers
 an existing one: choose the project's folder, or any folder inside one of its
 worktrees if the project is already marked. A folder holding several
@@ -91,9 +91,9 @@ terminals and other apps working in the folder first: their working directory
 moves with it. If a step fails, the earlier steps are undone and the clone is
 left as it was.
 
-## Projects menu
+## Project items in the File menu
 
-The **Projects** menu acts on the project of the frontmost window:
+These items of the **File** menu act on the project of the frontmost window:
 
 - **Open Project…** (⌘⇧P) opens this popup.
 - **New Project…** and **Add Project…**, as above.

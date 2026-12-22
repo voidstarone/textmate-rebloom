@@ -252,6 +252,64 @@ static void test_breakpoints ()
 	[host close];
 }
 
+static NSString* TitleOf (OakDocumentView* documentView, SEL action)
+{
+	NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"" action:action keyEquivalent:@""];
+	[(id <NSMenuItemValidation>)documentView validateMenuItem:item];
+	return item.title;
+}
+
+static void test_gutter_columns ()
+{
+	NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
+	NSString* const breakpointsKey = @"DocumentView Show Breakpoints";
+	NSArray* const keys = @[ @"DocumentView Disable Bookmarks", @"DocumentView Disable Folding Arrows", breakpointsKey ];
+	for(NSString* key in keys)
+		[defaults removeObjectForKey:key];
+
+	OakDocumentView* view = [[OakDocumentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+	CGFloat const width = [view widthForColumns:80];
+	EXPECT([TitleOf(view, @selector(toggleBookmarks:)) isEqualToString:@"Hide Bookmarks"]);
+	EXPECT([TitleOf(view, @selector(toggleFoldingArrows:)) isEqualToString:@"Hide Folding Arrows"]);
+	EXPECT([TitleOf(view, @selector(toggleBreakpoints:)) isEqualToString:@"Show Breakpoints"]);
+
+	[view toggleBookmarks:nil];
+	[view toggleFoldingArrows:nil];
+	EXPECT([view widthForColumns:80] < width);
+	EXPECT([TitleOf(view, @selector(toggleBookmarks:)) isEqualToString:@"Show Bookmarks"]);
+	EXPECT([TitleOf(view, @selector(toggleFoldingArrows:)) isEqualToString:@"Show Folding Arrows"]);
+
+	// New views take the choice.
+	OakDocumentView* other = [[OakDocumentView alloc] initWithFrame:view.frame];
+	EXPECT(!other.showsBookmarks && !other.showsFoldingArrows);
+
+	[view toggleBookmarks:nil];
+	[view toggleFoldingArrows:nil];
+	EXPECT([view widthForColumns:80] == width);
+
+	// Shown without a debugger, and back to automatic
+	[view toggleBreakpoints:nil];
+	EXPECT([view widthForColumns:80] > width);
+	[view toggleBreakpoints:nil];
+	EXPECT([view widthForColumns:80] == width);
+	EXPECT(![defaults objectForKey:breakpointsKey]);
+	view.showsBreakpoints = YES;
+	EXPECT([view widthForColumns:80] > width);
+
+	// Hidden although there is a debugger, and back to automatic
+	[view toggleBreakpoints:nil];
+	EXPECT([view widthForColumns:80] == width);
+	view.showsBreakpoints = NO;
+	view.showsBreakpoints = YES;
+	EXPECT([view widthForColumns:80] == width);
+	[view toggleBreakpoints:nil];
+	EXPECT([view widthForColumns:80] > width);
+	EXPECT(![defaults objectForKey:breakpointsKey]);
+
+	for(NSString* key in keys)
+		[defaults removeObjectForKey:key];
+}
+
 static void test_approval ()
 {
 	NSString* suiteName = NSUUID.UUID.UUIDString;
@@ -508,7 +566,7 @@ int main (int argc, char const* argv[])
 			return make_snapshots(), Failures ? 1 : 0;
 
 		std::pair<char const*, void(*)()> const tests[] = {
-			{ "breakpoints", test_breakpoints }, { "approval", test_approval }, { "console", test_console },
+			{ "breakpoints", test_breakpoints }, { "gutter columns", test_gutter_columns }, { "approval", test_approval }, { "console", test_console },
 			{ "session", test_session }, { "failure", test_failure }, { "dock", test_dock },
 		};
 		for(auto const& test : tests)
