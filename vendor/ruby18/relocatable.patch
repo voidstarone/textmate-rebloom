@@ -1,0 +1,48 @@
+--- a/ruby.c
++++ b/ruby.c
+@@ -12,6 +12,11 @@
+ 
+ **********************************************************************/
+ 
++#if defined(__APPLE__)
++#include <mach-o/dyld.h>
++#include <sys/param.h>
++#include <stdlib.h>
++#endif
+ #if defined _WIN32 || defined __CYGWIN__
+ #include <windows.h>
+ #endif
+@@ -245,7 +250,7 @@
+     push_include(path);
+ }
+ 
+-#if defined DOSISH || defined __CYGWIN__
++#if defined DOSISH || defined __CYGWIN__ || defined __APPLE__
+ #define LOAD_RELATIVE 1
+ #endif
+ 
+@@ -274,6 +279,11 @@
+     strncpy(libpath, _argv[0], FILENAME_MAX);
+ #elif defined(__EMX__)
+     _execname(libpath, FILENAME_MAX);
++#elif defined(__APPLE__)
++    char execpath[MAXPATHLEN];
++    uint32_t size = sizeof(execpath);
++    if (_NSGetExecutablePath(execpath, &size) != 0 || !realpath(execpath, libpath))
++	libpath[0] = '\0';
+ #endif
+ 
+     libpath[FILENAME_MAX] = '\0';
+@@ -301,7 +311,12 @@
+ 
+     rest = FILENAME_MAX - (p - libpath);
+ 
++#if defined(__APPLE__)
++/* The paths start with the prefix given to configure, which is /ruby. */
++#define RUBY_RELATIVE(path) (strncpy(p, (path) + sizeof("/ruby") - 1, rest), libpath)
++#else
+ #define RUBY_RELATIVE(path) (strncpy(p, (path), rest), libpath)
++#endif
+ #else
+ #define RUBY_RELATIVE(path) (path)
+ #endif

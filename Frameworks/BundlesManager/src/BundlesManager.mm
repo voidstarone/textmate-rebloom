@@ -1,4 +1,5 @@
 #import "BundlesManager.h"
+#import "BundleTools.h"
 #import <bundles/load.h>
 #import "InstallBundleItems.h"
 #import "InstallVSCodeExtensions.h"
@@ -320,6 +321,8 @@ static NSString* SafeBasename (NSString* name)
 		[self saveLocalIndex];
 
 		callback(bundles);
+
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ update_bundle_tools(); });
 	});
 	return progress;
 }
@@ -565,6 +568,8 @@ namespace
 
 	_needsCreateBundlesIndex = YES;
 	[self createBundlesIndex:self];
+
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ update_bundle_tools(); });
 
 	if(![[NSFileManager defaultManager] fileExistsAtPath:_remoteIndexPath])
 	{

@@ -10,3 +10,6 @@
 [submodule "vendor/Oniguruma/vendor"]
 	path = vendor/Oniguruma/vendor
 	url = https://github.com/kkos/oniguruma.git
+[submodule "vendor/tidy/vendor"]
+	path = vendor/tidy/vendor
+	url = https://github.com/htacg/tidy-html5.git

@@ -1,0 +1,14 @@
+[["a", ["1", "x y"]], ["b", {"c"=>"d"}]]
+true
+true
+"\000\377"
+true
+:xml1
+OSX::PropertyListError
+["destroy_internet_password_for", "internet_password_for", "set_internet_password_for"]
+["afp ", "atlk", "daap", "eppc", "ftp ", "ftpa", "ftpx", "ftps", "http", "htpx", "htps", "htsx", "imap", "imps", "ipp ", "irc ", "ircs", "ldap", "ldps", "nntp", "ntps", "pop3", "pops", "rtsp", "rtsx", "smb ", "smtp", "sox ", "ssh ", "teln", "tels"]
+["aapd", "tlfd", "mrof", "ptth", "dtth", "ansm", "mltn", "aapr"]
+account required
+protocol required
+server required
+nil

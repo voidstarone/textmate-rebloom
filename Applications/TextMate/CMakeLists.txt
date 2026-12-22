@@ -225,6 +225,28 @@ if(OakSwiftUI_LIB)
     "$<TARGET_BUNDLE_DIR:TextMate>/Contents/Frameworks/libOakSwiftUI.dylib")
 endif()
 
+# arm64 versions of Intel-only tools in the default bundles, see BundleTools.h
+if(TARGET ruby18)
+  foreach(_tool tidy pretty_plist check_open CocoaDialog)
+    textmate_embed(TextMate ${_tool} "Resources/BundleTools")
+  endforeach()
+  add_dependencies(TextMate ruby18)
+  set_property(TARGET TextMate APPEND PROPERTY LINK_DEPENDS "${TEXTMATE_RUBY18_STAMP}")
+  set(_tools_dir "$<TARGET_BUNDLE_DIR:TextMate>/Contents/Resources/BundleTools")
+  add_custom_command(TARGET TextMate POST_BUILD
+    COMMAND rsync -a --delete "${TEXTMATE_RUBY18_DIR}/Ruby" "${_tools_dir}/"
+    COMMAND ${CMAKE_COMMAND} -E copy "${TEXTMATE_RUBY18_DIR}/plist.bundle" "${TEXTMATE_RUBY18_DIR}/keychain.bundle" "${_tools_dir}/")
+  foreach(_tool tidy pretty_plist CocoaDialog plist.bundle keychain.bundle)
+    textmate_codesign_file(TextMate "${CS_IDENTITY}" "${_tools_dir}/${_tool}")
+  endforeach()
+  # Sends Apple events to the PDF viewer
+  textmate_codesign_file(TextMate "${CS_IDENTITY}" "${_tools_dir}/check_open"
+    ENTITLEMENTS "${CMAKE_SOURCE_DIR}/Applications/BundleTools/check_open.entitlements")
+  # Loads extensions, which can be ad hoc signed or the user's own
+  textmate_codesign_file(TextMate "${CS_IDENTITY}" "${_tools_dir}/Ruby/1.8.7/bin/ruby"
+    ENTITLEMENTS "${CMAKE_SOURCE_DIR}/vendor/ruby18/ruby.entitlements")
+endif()
+
 # Entitlements + code signing (outer app — must be last)
 configure_file(Entitlements.plist ${CMAKE_CURRENT_BINARY_DIR}/Entitlements.plist)
 textmate_codesign(TextMate "${CS_IDENTITY}"

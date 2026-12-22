@@ -16,7 +16,7 @@ Applications/   - 9 apps (TextMate, mate, commit, gtm, indent, etc.)
 Frameworks/     - 42 self-contained frameworks (core logic + GUI)
 PlugIns/        - Plugin system (dialog, dialog-1.x) — incorporated into repo
 Shared/         - Shared PCH headers, oak utility includes
-vendor/         - External deps (Onigmo, kvdb)
+vendor/         - External deps (Oniguruma, kvdb, xdiff, tidy, Ruby 1.8 for bundles)
 bin/            - Build tools (gen_test, CxxTest) and release scripts
 cmake/          - CMake helper functions (TextMateHelpers.cmake)
 ```

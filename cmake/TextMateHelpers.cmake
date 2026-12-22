@@ -79,11 +79,15 @@ endfunction()
 
 # Sign a plain executable or dylib (non-bundle) after it is built
 function(textmate_codesign_file TARGET IDENTITY FILE_PATH)
+  cmake_parse_arguments(_CS "" "ENTITLEMENTS" "" ${ARGN})
   set(_flags --force --options runtime)
   if(CMAKE_BUILD_TYPE STREQUAL "Release")
     list(APPEND _flags --timestamp)
   else()
     list(APPEND _flags --timestamp=none)
+  endif()
+  if(_CS_ENTITLEMENTS)
+    list(APPEND _flags --entitlements "${_CS_ENTITLEMENTS}")
   endif()
   add_custom_command(TARGET ${TARGET} POST_BUILD
     COMMAND xcrun codesign --sign "${IDENTITY}" ${_flags} "${FILE_PATH}"
