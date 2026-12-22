@@ -32,7 +32,7 @@ What is sent and checked:
 | Color themes | Themes, in **View → Theme** |
 | File icon themes | Icons for the file browser, in **Settings → Projects → File icons** |
 
-Everything else needs VS Code to run the extension's code: commands, completion, views, and so on. An extension that only has those can't be installed, unless TextMate knows its language server or debug adapter.
+Everything else needs VS Code to run the extension's code: commands, completion, views, and so on. An extension that only has those can't be installed, unless TextMate knows its language server or debug adapter. There is a [prototype](vscode-extension-host.md) that runs the code of some extensions.
 
 ## Language servers and debug adapters
 

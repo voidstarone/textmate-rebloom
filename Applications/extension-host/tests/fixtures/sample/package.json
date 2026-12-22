@@ -1,0 +1,4 @@
+{
+	"name": "sample", "publisher": "test", "version": "1.2.3", "main": "./main", "engines": { "vscode": "^1.80.0" },
+	"contributes": { "configuration": { "properties": { "sample.greeting": { "type": "string", "default": "hello" }, "sample.nested.flag": { "type": "boolean" } } } }
+}
