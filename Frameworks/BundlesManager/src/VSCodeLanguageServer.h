@@ -24,11 +24,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (nullable instancetype)serverForExtension:(NSString*)identifier name:(NSString*)name folder:(nullable NSString*)folder;
 // Whether the extension’s server is in its folder, i.e. unusable without one.
 + (BOOL)isServerBundledWithExtension:(NSString*)identifier;
+// Whether the folder has the extension’s server, and macOS could run it.
++ (BOOL)hasServerInFolder:(NSString*)folder ofExtension:(NSString*)identifier;
 
-// VS Code has a folder per version of an extension, ‘publisher.name-1.2.3’, and
-// removes old ones. This is the server in the newest of those next to this one’s
-// folder, of the same extension according to its manifest. Returns the receiver if
-// there is none, or when it is not in such a folder.
+// VS Code removes the folders of old versions. This is the server in the newest one, see
+// VSCodeNewestVersionFolder(). Returns the receiver if that is where it is.
 - (VSCodeLanguageServer*)serverInNewestVersion;
 // Whether the server’s extension is in a folder for a version, next to the given one for a version.
 - (BOOL)isVersionOfServerInFolder:(nullable NSString*)folder;

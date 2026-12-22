@@ -20,7 +20,6 @@ What is sent and checked:
 - Connections are encrypted and go only to open-vsx.org and openvsx.eclipsecontent.org, which has the files. Downloads are limited to 250 MB.
 - A download is compared with the SHA-256 checksum published with it, which detects a damaged download. The checksum is from the same server, so it does not prove who made the extension.
 - If an extension has several packages, TextMate asks for the one for your Mac's processor. Otherwise the package for all platforms is used.
-- Language servers that are part of an extension can't be used when it is installed this way, see below.
 
 ## What is converted
 
@@ -33,9 +32,20 @@ What is sent and checked:
 | Color themes | Themes, in **View → Theme** |
 | File icon themes | Icons for the file browser, in **Settings → Projects → File icons** |
 
-Everything else needs VS Code to run the extension's code: commands, completion, debuggers, views, and so on. An extension that only has those can't be installed, unless its language server is known to TextMate. For debugging with adapters that run on their own, see [Debugger](debugger.md).
+Everything else needs VS Code to run the extension's code: commands, completion, views, and so on. An extension that only has those can't be installed, unless TextMate knows its language server. For debugging with adapters that run on their own, see [Debugger](debugger.md).
 
-Such a server is not used unless you choose it in **Settings → Languages** or **Settings → Language Servers**, see [Language servers](language-servers.md#servers-of-vs-code-extensions). Until then, nothing of the extension's code is run. If the server is part of the extension, install the extension from its unpacked folder and keep that folder: the bundle has only the folder's location, not the server. The summary shows the server's command, or that it can't be used.
+## Language servers
+
+A server is not used unless you choose it in **Settings → Languages** or **Settings → Language Servers**, see [Language servers](language-servers.md#servers-of-vs-code-extensions). Until then, nothing of the extension's code is run. The summary shows what the extension has, or that it can't be used.
+
+If the program is part of the extension, where it is depends on how the extension was added:
+
+- From Open VSX or a `.vsix` file: TextMate unpacks the extension to `~/Library/Application Support/TextMate/VS Code Extensions`. It is removed when you uninstall the extension, and replaced by an update.
+- From an unpacked folder: it stays there, so keep that folder.
+
+An extension added from a `.vsix` file by an earlier version of TextMate has to be added again for this. macOS may refuse to run a program from a file that was downloaded with a browser; those TextMate downloads itself are not affected.
+
+## Differences
 
 Some details differ:
 

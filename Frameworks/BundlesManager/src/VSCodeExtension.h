@@ -20,10 +20,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface VSCodeExtension : NSObject
 @property (nonatomic, readonly) NSString* identifier;                       // ‘publisher.name’, safe to use as file name
 @property (nonatomic, readonly) NSString* name;
+@property (nonatomic, readonly, nullable) NSString* version;                // as in the manifest
 @property (nonatomic, readonly) NSUUID* bundleIdentifier;                   // the same for all versions of the extension
 @property (nonatomic, readonly) NSArray<NSString*>* unsupportedContributions; // E.g. ‘3 commands’
 
-// Recorded in the bundle when set, as a language server in the folder is used from there.
+// Recorded in the bundle when set, as programs in the folder are used from there.
 @property (nonatomic, copy, nullable) NSString* permanentFolder;
 
 // The ‘identifier’ of an extension, which is in lowercase and of limited length.

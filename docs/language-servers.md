@@ -28,7 +28,7 @@ Uninstalling the extension returns to the default and forgets your choice, also 
 
 ### Updates of an extension
 
-VS Code has a folder for each version of an extension. TextMate offers the server of the newest one next to the folder that was added, so the extension does not need to be added again. **Ask again when an extension's server changes** sets what happens to servers you already chose, for all languages:
+VS Code has a folder for each version of an extension. TextMate offers the server of the newest one next to the folder that was added, so the extension does not need to be added again. For an extension from Open VSX or a `.vsix` file, installing the new version is the update. **Ask again when an extension's server changes** sets what happens to servers you already chose, for all languages:
 
 - **On**, the default: the new version is not run until you choose it again. Meanwhile neither version runs: the language uses its default command, and its **Source** is orange.
 - **Off**: the new version is used for files opened from then on. This is convenient, but programs from the extension's publisher then run without you having seen that they changed. A bad update, or anything able to write to the folder with the extensions, gets to run code as you.

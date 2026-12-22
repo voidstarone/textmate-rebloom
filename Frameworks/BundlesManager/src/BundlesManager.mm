@@ -3,6 +3,7 @@
 #import <bundles/load.h>
 #import "InstallBundleItems.h"
 #import "InstallVSCodeExtensions.h"
+#import "VSCodeExtensionFolder.h"
 #import "VSCodeLanguageServer.h"
 #import <OakSystem/application.h>
 #import <OakAppKit/NSAlert Additions.h>
@@ -32,6 +33,12 @@ static char const* kBundleAttributeUpdated = "org.textmate.bundle.updated";
 static NSString* VSCodeBundlesDirectory ()
 {
 	return to_ns(oak::application_t::support("Pristine Copy/Bundles"));
+}
+
+// Extensions with a program that TextMate can use
+static NSString* VSCodeStorageDirectory ()
+{
+	return to_ns(oak::application_t::support("VS Code Extensions"));
 }
 
 static NSString* SafeBasename (NSString* name)
@@ -175,7 +182,7 @@ static NSString* SafeBasename (NSString* name)
 
 - (void)installVSCodeExtensionsAtPaths:(NSArray<NSString*>*)somePaths expectedIdentifier:(NSString*)anIdentifier completionHandler:(void(^)(NSArray<Bundle*>* installed))callback
 {
-	InstallVSCodeExtensions(somePaths, anIdentifier, VSCodeBundlesDirectory(), ^(NSArray<NSString*>* installedPaths){
+	InstallVSCodeExtensions(somePaths, anIdentifier, VSCodeBundlesDirectory(), VSCodeStorageDirectory(), ^(NSArray<NSString*>* installedPaths){
 		if(installedPaths.count)
 		{
 			[self reloadPath:VSCodeBundlesDirectory()];
@@ -183,6 +190,7 @@ static NSString* SafeBasename (NSString* name)
 				[self reloadPath:path recursive:YES];
 			self.needsCreateBundlesIndex = YES; // files that are not bundle items, e.g. of icon themes, can be all that changed
 			self.bundles = [self bundlesByLoadingIndex];
+			RemoveUnusedVSCodeExtensionFolders(VSCodeStorageDirectory(), VSCodeBundlesDirectory()); // after observers know
 		}
 		callback([self.bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"path IN %@", installedPaths]]);
 	});
@@ -343,6 +351,7 @@ static NSString* SafeBasename (NSString* name)
 	{
 		dispatch_async(dispatch_get_main_queue(), ^{
 			self.bundles = [self.bundles filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF != %@", bundle]];
+			RemoveUnusedVSCodeExtensionFolders(VSCodeStorageDirectory(), VSCodeBundlesDirectory());
 		});
 	}
 

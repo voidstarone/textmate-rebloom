@@ -1,5 +1,6 @@
 #import "VSCodeLanguageServer.h"
 #import "InstallVSCodeExtensions.h"
+#import "VSCodeExtensionFolder.h"
 #import <io/path.h>
 #import <ns/ns.h>
 
@@ -71,80 +72,6 @@ static NSString* AsString (id obj)
 @property (nonatomic, readwrite) NSString* standaloneCommand;
 @end
 
-// ============
-// = Versions =
-// ============
-
-// The numbers of ‘1.2.3’ without leading zeros. Empty if it is something else.
-static std::vector<std::string> ParseVersion (NSString* version, bool* isPreRelease)
-{
-	std::string str = to_s(version ?: @"");
-	str = str.substr(0, str.find('+')); // build metadata
-	size_t const dash = str.find('-');
-	*isPreRelease = dash != std::string::npos;
-	str = str.substr(0, dash);
-
-	std::vector<std::string> res(1);
-	for(char ch : str)
-	{
-		if(ch == '.' && !res.back().empty())
-			res.emplace_back();
-		else if('0' <= ch && ch <= '9')
-			res.back() = res.back() == "0" ? std::string(1, ch) : res.back() + ch;
-		else
-			return { };
-	}
-	return res.back().empty() ? std::vector<std::string>() : res;
-}
-
-static bool IsOlderVersion (NSString* lhs, NSString* rhs)
-{
-	bool lhsPreRelease, rhsPreRelease;
-	std::vector<std::string> lhsParts = ParseVersion(lhs, &lhsPreRelease), rhsParts = ParseVersion(rhs, &rhsPreRelease);
-	size_t const size = std::max(lhsParts.size(), rhsParts.size());
-	lhsParts.resize(size, "0");
-	rhsParts.resize(size, "0");
-	for(size_t i = 0; i < size; ++i)
-	{
-		// Compared as text: some have a date and time as a part, which can be any size
-		if(lhsParts[i].size() != rhsParts[i].size())
-			return lhsParts[i].size() < rhsParts[i].size();
-		if(lhsParts[i] != rhsParts[i])
-			return lhsParts[i] < rhsParts[i];
-	}
-	return lhsPreRelease && !rhsPreRelease;
-}
-
-// VS Code’s name for the folder of a version, for some with the platform: ‘publisher.name-1.2.3-darwin-arm64’.
-static BOOL IsVersionFolderName (NSString* name, NSString* identifier)
-{
-	NSString* prefix = [identifier stringByAppendingString:@"-"];
-	if(name.length <= prefix.length || ![name.lowercaseString hasPrefix:prefix])
-		return NO;
-	unichar const ch = [name characterAtIndex:prefix.length];
-	return '0' <= ch && ch <= '9';
-}
-
-static NSDictionary* DictionaryFromJSON (NSString* path)
-{
-	NSData* data = [NSData dataWithContentsOfFile:path];
-	id res = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingJSON5Allowed error:nil] : nil;
-	return [res isKindOfClass:NSDictionary.class] ? res : nil;
-}
-
-// Nil if the folder is not of the extension.
-static NSString* VersionOfExtensionInFolder (NSString* folder, NSString* identifier)
-{
-	NSDictionary* manifest = DictionaryFromJSON([folder stringByAppendingPathComponent:@"package.json"]);
-	NSString* publisher = AsString(manifest[@"publisher"]);
-	NSString* name      = AsString(manifest[@"name"]);
-	NSString* version   = AsString(manifest[@"version"]);
-	bool isPreRelease;
-	if(!publisher || !name || ParseVersion(version, &isPreRelease).empty())
-		return nil;
-	return [[NSString stringWithFormat:@"%@.%@", publisher, name].lowercaseString isEqualToString:identifier] ? version : nil;
-}
-
 @implementation VSCodeLanguageServer
 + (instancetype)serverForExtension:(NSString*)identifier name:(NSString*)name folder:(NSString*)folder
 {
@@ -179,52 +106,38 @@ static NSString* VersionOfExtensionInFolder (NSString* folder, NSString* identif
 	return known && known->bundledFile;
 }
 
++ (BOOL)hasServerInFolder:(NSString*)folder ofExtension:(NSString*)identifier
+{
+	known_server_t const* known = KnownServer(identifier);
+	NSString* file = known && known->bundledFile ? [folder stringByAppendingPathComponent:known->bundledFile] : nil;
+	if(!file || ![NSFileManager.defaultManager fileExistsAtPath:file] || VSCodeFileLinksOutsideFolder(file, folder))
+		return NO;
+	return known->interpreter || (VSCodeCanRunFile(file) && [NSFileManager.defaultManager isExecutableFileAtPath:file]);
+}
+
 - (BOOL)linksOutsideExtension
 {
-	char folder[PATH_MAX], file[PATH_MAX];
-	if(!_bundledFile || !realpath(_bundledFile.fileSystemRepresentation, file))
-		return NO; // missing
-	return !realpath(_extensionFolder.fileSystemRepresentation, folder) || !path::is_child(file, folder);
+	return _bundledFile && VSCodeFileLinksOutsideFolder(_bundledFile, _extensionFolder);
 }
 
 - (BOOL)isVersionOfServerInFolder:(NSString*)folder
 {
 	return _extensionFolder && folder
-		&& IsVersionFolderName(_extensionFolder.lastPathComponent, _extensionIdentifier) && IsVersionFolderName(folder.lastPathComponent, _extensionIdentifier)
+		&& VSCodeIsVersionFolderName(_extensionFolder.lastPathComponent, _extensionIdentifier) && VSCodeIsVersionFolderName(folder.lastPathComponent, _extensionIdentifier)
 		&& [_extensionFolder.stringByDeletingLastPathComponent isEqualToString:folder.stringByDeletingLastPathComponent];
 }
 
 - (VSCodeLanguageServer*)serverInNewestVersion
 {
-	if(!_extensionFolder || !IsVersionFolderName(_extensionFolder.lastPathComponent, _extensionIdentifier))
+	if(!_extensionFolder)
 		return self;
 
-	NSFileManager* fileManager = NSFileManager.defaultManager;
-	NSString* parent       = _extensionFolder.stringByDeletingLastPathComponent;
-	NSDictionary* obsolete = DictionaryFromJSON([parent stringByAppendingPathComponent:@".obsolete"]); // not in use, but not removed yet
-
-	VSCodeLanguageServer* res;
-	NSString* newestVersion;
-	for(NSString* name in [[fileManager contentsOfDirectoryAtPath:parent error:nil] sortedArrayUsingSelector:@selector(compare:)])
-	{
-		NSString* folder = [parent stringByAppendingPathComponent:name];
-		if(!IsVersionFolderName(name, _extensionIdentifier) || [obsolete[name] isEqual:@YES])
-			continue;
-		if(![[fileManager attributesOfItemAtPath:folder error:nil].fileType isEqualToString:NSFileTypeDirectory]) // a link leads elsewhere
-			continue;
-
-		NSString* version = VersionOfExtensionInFolder(folder, _extensionIdentifier);
-		if(!version || (newestVersion && !IsOlderVersion(newestVersion, version)))
-			continue;
-
-		VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:_extensionIdentifier name:_extensionName folder:folder];
-		if(![fileManager fileExistsAtPath:server.bundledFile] || server.linksOutsideExtension)
-			continue;
-		server.installationIdentifier = _installationIdentifier;
-		res           = server;
-		newestVersion = version;
-	}
-	return res ?: self;
+	NSString* folder = VSCodeNewestVersionFolder(_extensionFolder, _extensionIdentifier, KnownServer(_extensionIdentifier)->bundledFile);
+	if([folder isEqualToString:_extensionFolder])
+		return self;
+	VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:_extensionIdentifier name:_extensionName folder:folder];
+	server.installationIdentifier = _installationIdentifier;
+	return server;
 }
 
 - (BOOL)isEqual:(id)object

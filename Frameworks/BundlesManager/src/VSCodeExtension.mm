@@ -642,6 +642,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 
 		_identifier       = [VSCodeExtension identifierForExtensionNamed:name publisher:publisher ?: @"unknown"];
 		_name             = [self localize:_manifest[@"displayName"]] ?: name;
+		_version          = AsString(_manifest[@"version"]);
 		_bundleIdentifier = StableUUID(_identifier);
 	}
 	return self;
@@ -724,7 +725,7 @@ static NSDictionary* StyleFromTokenSettings (NSDictionary* settings)
 	|| ![self writeIconThemesToFolder:[path stringByAppendingPathComponent:@"Icon Themes"] conversion:conversion error:error])
 		return nil;
 
-	NSMutableDictionary* origin = [NSMutableDictionary dictionaryWithDictionary:@{ kVSCodeExtensionIdentifierKey: _identifier, kVSCodeExtensionVersionKey: AsString(_manifest[@"version"]) ?: @"" }];
+	NSMutableDictionary* origin = [NSMutableDictionary dictionaryWithDictionary:@{ kVSCodeExtensionIdentifierKey: _identifier, kVSCodeExtensionVersionKey: _version ?: @"" }];
 	origin[kVSCodeExtensionFolderKey] = _permanentFolder;
 	origin[@"languages"] = self.languageScopes;
 

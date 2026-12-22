@@ -1,5 +1,6 @@
 #import "InstallVSCodeExtensions.h"
 #import "VSCodeExtension.h"
+#import "VSCodeExtensionFolder.h"
 #import "VSCodeLanguageServer.h"
 #import <OakAppKit/NSAlert Additions.h>
 #import <OakFoundation/NSString Additions.h>
@@ -19,6 +20,8 @@ NSString* const kVSCodeExtensionInstallationKey = @"installation";
 @property (nonatomic) VSCodeConversion* conversion;
 @property (nonatomic) VSCodeLanguageServer* server; // one it makes available, if any
 @property (nonatomic) NSString* bundlePath;  // in the temporary folder
+@property (nonatomic) NSString* unpackedPath; // the same for an extension to keep, otherwise nil
+@property (nonatomic) NSString* storedPath;   // where that goes
 @property (nonatomic) NSError* error;
 @property (nonatomic, readonly, getter = isInstallable) BOOL installable;
 @end
@@ -56,19 +59,19 @@ static NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* InstalledScopeProviders 
 	return res;
 }
 
-// The archive’s extension is in a folder named ‘extension’. Code is left out, as it can be most of the size.
-static NSString* Unpack (NSString* archive, NSString* folder, NSError** error)
+// The archive’s extension is in a folder named ‘extension’. Code can be most of the size.
+static NSString* Unpack (NSString* archive, NSString* folder, BOOL includeCode, NSError** error)
 {
 	if(![NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:error])
 		return nil;
 
 	NSTask* task = [[NSTask alloc] init];
 	task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/tar"]; // does not write outside the folder
-	task.arguments = @[
-		@"-x", @"-f", archive, @"-C", folder,
+	NSArray* const code = @[
 		@"--exclude", @"extension/node_modules/*", @"--exclude", @"*.js", @"--exclude", @"*.map", @"--exclude", @"*.wasm",
 		@"--exclude", @"*.node", @"--exclude", @"*.dylib", @"--exclude", @"*.dll", @"--exclude", @"*.exe",
 	];
+	task.arguments = [@[ @"-x", @"-f", archive, @"-C", folder ] arrayByAddingObjectsFromArray:includeCode ? @[ @"extension" ] : code];
 	task.standardInput  = NSFileHandle.fileHandleWithNullDevice;
 	task.standardOutput = NSFileHandle.fileHandleWithNullDevice;
 	task.standardError  = NSFileHandle.fileHandleWithNullDevice;
@@ -85,7 +88,21 @@ static NSString* Unpack (NSString* archive, NSString* folder, NSError** error)
 	return [folder stringByAppendingPathComponent:@"extension"];
 }
 
-static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* paths, NSString* expectedIdentifier, NSString* temporaryDirectory, NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* scopeProviders)
+NSString* UnpackVSCodePrograms (NSString* archive, NSString* identifier, NSString* stagingFolder)
+{
+	if(![VSCodeLanguageServer isServerBundledWithExtension:identifier])
+		return nil;
+
+	if(NSString* folder = Unpack(archive, stagingFolder, YES, nil))
+	{
+		if([VSCodeLanguageServer hasServerInFolder:folder ofExtension:identifier])
+			return folder;
+	}
+	[NSFileManager.defaultManager removeItemAtPath:stagingFolder error:nil];
+	return nil;
+}
+
+static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* paths, NSString* expectedIdentifier, NSString* storageDirectory, NSString* temporaryDirectory, NSMutableDictionary<NSString*, NSSet<NSUUID*>*>* scopeProviders)
 {
 	NSMutableArray* res = [NSMutableArray array];
 	NSMutableSet* identifiers = [NSMutableSet set];
@@ -98,7 +115,7 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 			NSError* error;
 			NSString* unpacked = [temporaryDirectory stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
 			BOOL isArchive     = [path.pathExtension.lowercaseString isEqualToString:@"vsix"];
-			NSString* folder   = isArchive ? Unpack(path, unpacked, &error) : path;
+			NSString* folder   = isArchive ? Unpack(path, unpacked, NO, &error) : path;
 			candidate.extension = folder ? [VSCodeExtension extensionWithFolder:folder error:&error] : nil;
 			if(candidate.extension && expectedIdentifier && ![candidate.extension.identifier isEqualToString:expectedIdentifier])
 			{
@@ -112,9 +129,21 @@ static NSArray<VSCodeInstallCandidate*>* ConvertExtensions (NSArray<NSString*>* 
 					continue;
 				[identifiers addObject:extension.identifier];
 
-				extension.permanentFolder = isArchive ? nil : folder.stringByStandardizingPath;
-				VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:extension.identifier name:extension.name folder:extension.permanentFolder].serverInNewestVersion;
-				if(!server.bundledFile || [NSFileManager.defaultManager fileExistsAtPath:server.bundledFile])
+				NSString* folderName = isArchive ? VSCodeStoredFolderName(extension.identifier, extension.version) : nil;
+				if(folderName)
+				{
+					candidate.unpackedPath = UnpackVSCodePrograms(path, extension.identifier, [temporaryDirectory stringByAppendingPathComponent:NSUUID.UUID.UUIDString]);
+					candidate.storedPath   = candidate.unpackedPath ? [storageDirectory stringByAppendingPathComponent:folderName].stringByStandardizingPath : nil;
+				}
+
+				// What is there now, and where it will be
+				NSString* currentFolder   = isArchive ? candidate.unpackedPath : folder.stringByStandardizingPath;
+				extension.permanentFolder = isArchive ? candidate.storedPath : currentFolder;
+
+				VSCodeLanguageServer* server = [VSCodeLanguageServer serverForExtension:extension.identifier name:extension.name folder:extension.permanentFolder];
+				if(!isArchive)
+					server = server.serverInNewestVersion;
+				if(!server.bundledFile || (isArchive ? [VSCodeLanguageServer hasServerInFolder:currentFolder ofExtension:extension.identifier] : [NSFileManager.defaultManager fileExistsAtPath:server.bundledFile]))
 					candidate.server = server;
 
 				candidate.bundlePath = [temporaryDirectory stringByAppendingPathComponent:[extension.identifier stringByAppendingPathExtension:@"tmbundle"]];
@@ -158,12 +187,12 @@ static NSString* Describe (VSCodeInstallCandidate* candidate)
 		[parts addObject:Count(conversion.themeCount, @"theme")];
 	if(conversion.iconThemeCount)
 		[parts addObject:Count(conversion.iconThemeCount, @"file icon theme")];
-	[lines addObject:[@"• " stringByAppendingString:parts.count ? [@"Adds " stringByAppendingString:[parts componentsJoinedByString:@", "]] : (candidate.server ? @"Adds only a language server" : @"Has nothing that TextMate can use")]];
+	[lines addObject:[@"• " stringByAppendingString:parts.count ? [@"Adds " stringByAppendingString:[parts componentsJoinedByString:@", "]] : (candidate.isInstallable ? @"Adds no bundle items" : @"Has nothing that TextMate can use")]];
 
 	if(candidate.server)
 		[lines addObject:[NSString stringWithFormat:@"• Language server for %@, not used unless you choose it in Settings → Languages: %@", [candidate.server.languageIds componentsJoinedByString:@", "], candidate.server.command]];
 	else if([VSCodeLanguageServer isServerBundledWithExtension:candidate.extension.identifier])
-		[lines addObject:@"• Its language server can only be used when it is installed from an unpacked folder that has the server, such as the one in ~/.vscode/extensions"];
+		[lines addObject:@"• Its language server can’t be used, as it is missing or for another platform"];
 
 	if(conversion.disabledScopes.count)
 		[lines addObject:[NSString stringWithFormat:@"• Off, as another bundle has a grammar for it. To use this one instead, choose it in Settings → Languages: %@", [conversion.disabledScopes componentsJoinedByString:@", "]]];
@@ -199,7 +228,7 @@ static BOOL ConfirmInstall (NSArray<VSCodeInstallCandidate*>* candidates, NSUInt
 	if(installableCount == 0)
 	{
 		alert.messageText     = candidates.count == 1 ? @"The VS Code extension can’t be installed." : @"None of the VS Code extensions can be installed.";
-		alert.informativeText = @"Grammars, language configurations, snippets, color themes and file icon themes can be used. Extensions that only run code can’t.";
+		alert.informativeText = @"Grammars, language configurations, snippets, color themes and file icon themes can be used, and some language servers. Extensions that only run other code can’t.";
 		[alert addButtonWithTitle:@"OK"];
 		[alert runModal];
 		return NO;
@@ -233,7 +262,16 @@ BOOL InstallVSCodeBundle (NSString* bundlePath, NSString* destinationPath, NSErr
 	return [NSFileManager.defaultManager replaceItemAtURL:[NSURL fileURLWithPath:destinationPath isDirectory:YES] withItemAtURL:[NSURL fileURLWithPath:bundlePath isDirectory:YES] backupItemName:nil options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error];
 }
 
-void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* expectedIdentifier, NSString* bundlesDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths))
+// Replaces a folder of the same version. Those of others are removed when no longer used.
+static BOOL StoreExtension (NSString* unpackedPath, NSString* storedPath, NSError** error)
+{
+	NSFileManager* fm = NSFileManager.defaultManager;
+	if(![fm createDirectoryAtPath:storedPath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:error])
+		return NO;
+	return [fm replaceItemAtURL:[NSURL fileURLWithPath:storedPath isDirectory:YES] withItemAtURL:[NSURL fileURLWithPath:unpackedPath isDirectory:YES] backupItemName:nil options:NSFileManagerItemReplacementUsingNewMetadataOnly resultingItemURL:nil error:error];
+}
+
+void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* expectedIdentifier, NSString* bundlesDirectory, NSString* storageDirectory, void(^completionHandler)(NSArray<NSString*>* installedPaths))
 {
 	NSFileManager* fm = NSFileManager.defaultManager;
 	NSURL* bundlesURL = [NSURL fileURLWithPath:bundlesDirectory isDirectory:YES];
@@ -251,7 +289,7 @@ void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* expectedIdent
 
 	NSMutableDictionary* scopeProviders = InstalledScopeProviders();
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-		NSArray<VSCodeInstallCandidate*>* candidates = ConvertExtensions(paths, expectedIdentifier, temporaryURL.path, scopeProviders);
+		NSArray<VSCodeInstallCandidate*>* candidates = ConvertExtensions(paths, expectedIdentifier, storageDirectory, temporaryURL.path, scopeProviders);
 		dispatch_async(dispatch_get_main_queue(), ^{
 			NSArray<VSCodeInstallCandidate*>* installable = [candidates filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(VSCodeInstallCandidate* candidate, NSDictionary*){
 				return candidate.isInstallable;
@@ -264,7 +302,7 @@ void InstallVSCodeExtensions (NSArray<NSString*>* paths, NSString* expectedIdent
 				{
 					NSError* error;
 					NSURL* destURL = [bundlesURL URLByAppendingPathComponent:candidate.bundlePath.lastPathComponent isDirectory:YES];
-					if(InstallVSCodeBundle(candidate.bundlePath, destURL.path, &error))
+					if((!candidate.unpackedPath || StoreExtension(candidate.unpackedPath, candidate.storedPath, &error)) && InstallVSCodeBundle(candidate.bundlePath, destURL.path, &error))
 					{
 						os_log(OS_LOG_DEFAULT, "Installed VS Code extension at: %{public}@", destURL.path);
 						[installedPaths addObject:destURL.path];
